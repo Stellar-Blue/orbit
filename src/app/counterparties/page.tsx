@@ -12,6 +12,7 @@ import { accountingInvoices } from '@/lib/invoice-netting';
 import { formatDate, formatDateTime } from '@/lib/date';
 import { CounterpartyPicker } from '@/components/counterparties/counterparty-picker';
 import { TierOverrideForm } from '@/components/counterparties/tier-override-form';
+import { CounterpartyDocuments } from '@/components/counterparties/counterparty-documents';
 import { BillingCheck } from '@/components/contracts/billing-check';
 import { Card, Button, Badge, Modal, StatCard } from '@/components/ui/primitives';
 import type { AttioSyncCompany } from '@/components/counterparties/attio-companies-grid';
@@ -43,7 +44,7 @@ export default function CounterpartiesRegistryPage() {
     () => (selectedEntity ? contracts.filter(contract => contract.counterparty_id === selectedEntity.id && contract.direction === 'revenue') : []),
     [contracts, selectedEntity]
   );
-  const [dossierTab, setDossierTab] = useState<'profile' | 'invoices' | 'billing' | 'tier'>('profile');
+  const [dossierTab, setDossierTab] = useState<'profile' | 'documents' | 'invoices' | 'billing' | 'tier'>('profile');
   const [isEditMode, setIsEditMode] = useState(false);
   const [isReconciling, setIsReconciling] = useState(false);
   const [isTierRecomputing, setIsTierRecomputing] = useState(false);
@@ -844,6 +845,15 @@ export default function CounterpartiesRegistryPage() {
               </button>
               <button
                 type="button"
+                onClick={() => setDossierTab('documents')}
+                className={`pb-2.5 text-xs font-extrabold transition-all border-b-2 -mb-[9px] cursor-pointer flex items-center ${
+                  dossierTab === 'documents' ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-slate-500 hover:text-slate-900'
+                }`}
+              >
+                <FileText className="w-4 h-4 mr-2 text-amber-600" /> Documents
+              </button>
+              <button
+                type="button"
                 onClick={() => setDossierTab('invoices')}
                 className={`pb-2.5 text-xs font-extrabold transition-all border-b-2 -mb-[9px] cursor-pointer flex items-center ${
                   dossierTab === 'invoices' ? 'border-[var(--accent)] text-[var(--accent)]' : 'border-transparent text-slate-500 hover:text-slate-900'
@@ -879,7 +889,13 @@ export default function CounterpartiesRegistryPage() {
               </button>
             </div>
 
-            {dossierTab === 'billing' ? (
+            {dossierTab === 'documents' ? (
+              <CounterpartyDocuments
+                counterpartyId={selectedEntity.id}
+                counterpartyName={selectedEntity.legal_name}
+                contracts={contracts}
+              />
+            ) : dossierTab === 'billing' ? (
               <BillingCheck contracts={billingScope} showAgreementLinks />
             ) : dossierTab === 'tier' ? (
               <div className="pt-3 space-y-4 animate-fadeIn">

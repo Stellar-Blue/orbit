@@ -7,7 +7,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth-context';
 import { notifySuccess } from '@/lib/validation-modal';
 import { getSupabaseBrowserClient, SIGNED_URL_TTL_SECONDS } from '@/lib/supabase/client';
-import { Contract, ContractLine, ContractLineGroup, ContractSchedule, ContractDirection, ContractStatus, ContractDocument } from '@/lib/types';
+import { Contract, ContractLine, ContractLineGroup, ContractSchedule, ContractDirection, ContractStatus, CounterpartyDocument } from '@/lib/types';
 import { Button, Badge, Modal, StatCard } from '@/components/ui/primitives';
 import { 
   FileText, Plus, AlertTriangle, DollarSign, X,
@@ -51,7 +51,7 @@ export default function ContractsRegistryPage() {
   const [periodTo, setPeriodTo] = useState('');
   const [selectedContract, setSelectedContract] = useState<Contract | null>(null);
   /** Signed-document dossier for the open contract, tagged with its contract so a switch never flashes stale rows. */
-  const [contractDocs, setContractDocs] = useState<{ contractId: string; docs: ContractDocument[] }>({ contractId: '', docs: [] });
+  const [contractDocs, setContractDocs] = useState<{ contractId: string; docs: CounterpartyDocument[] }>({ contractId: '', docs: [] });
   const [dossierTab, setDossierTab] = useState<'general' | 'pricing' | 'invoices' | 'billing' | 'projects' | 'ratecard'>('general');
   const [contractRateCardId, setContractRateCardId] = useState<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -128,16 +128,16 @@ export default function ContractsRegistryPage() {
     (async () => {
       const supabase = getSupabaseBrowserClient();
       const { data, error } = await supabase
-        .from('contract_documents')
+        .from('counterparty_documents')
         .select('*')
         .eq('contract_id', contractId)
         .order('uploaded_at', { ascending: false });
       if (cancelled) return;
       if (error) {
-        console.error('[contract_documents] read failed:', error.message);
+        console.error('[counterparty_documents] read failed:', error.message);
         return;
       }
-      setContractDocs({ contractId, docs: (data || []) as ContractDocument[] });
+      setContractDocs({ contractId, docs: (data || []) as CounterpartyDocument[] });
     })();
     return () => { cancelled = true; };
   }, [selectedContract?.id]);
@@ -241,24 +241,24 @@ export default function ContractsRegistryPage() {
     }
   };
 
-  // document_url holds one of three shapes: a Data URL (the upload fallback above), a full
+  // storage_path holds one of three shapes: a Data URL (the upload fallback above), a full
   // public URL from before the bucket was made private, or an object path for anything
   // written since. Older rows are left alone and normalised here instead of backfilled.
-  const resolveContractDocumentUrl = async (documentUrl: string): Promise<string> => {
-    if (documentUrl.startsWith('data:')) {
-      return documentUrl;
+  const resolveContractDocumentUrl = async (document: CounterpartyDocument): Promise<string> => {
+    if (document.storage_path.startsWith('data:')) {
+      return document.storage_path;
     }
 
-    const publicPrefix = '/storage/v1/object/public/contract-documents/';
-    const prefixIndex = documentUrl.indexOf(publicPrefix);
-    let storagePath = documentUrl;
+    const publicPrefix = `/storage/v1/object/public/${document.storage_bucket}/`;
+    const prefixIndex = document.storage_path.indexOf(publicPrefix);
+    let storagePath = document.storage_path;
     if (prefixIndex !== -1) {
-      storagePath = documentUrl.slice(prefixIndex + publicPrefix.length);
+      storagePath = document.storage_path.slice(prefixIndex + publicPrefix.length);
     }
 
     const supabase = getSupabaseBrowserClient();
     const { data } = await supabase.storage
-      .from('contract-documents')
+      .from(document.storage_bucket)
       .createSignedUrl(storagePath, SIGNED_URL_TTL_SECONDS);
 
     return data?.signedUrl || '';
@@ -279,15 +279,15 @@ export default function ContractsRegistryPage() {
   const loadContractDocuments = async (contractId: string) => {
     const supabase = getSupabaseBrowserClient();
     const { data, error } = await supabase
-      .from('contract_documents')
+      .from('counterparty_documents')
       .select('*')
       .eq('contract_id', contractId)
       .order('uploaded_at', { ascending: false });
     if (error) {
-      console.error('[contract_documents] read failed:', error.message);
+      console.error('[counterparty_documents] read failed:', error.message);
       return;
     }
-    setContractDocs({ contractId, docs: (data || []) as ContractDocument[] });
+    setContractDocs({ contractId, docs: (data || []) as CounterpartyDocument[] });
   };
 
   // The dossier can hold any number of signed copies — every save uploads and appends, never replaces.
@@ -304,13 +304,15 @@ export default function ContractsRegistryPage() {
         const path = await uploadToSupabaseStorage(file, contract.reference);
         if (!path) continue;
         rows.push({
+          counterparty_id: contract.counterparty_id,
           contract_id: contract.id,
-          storage_path: path,
+          category: 'contract',
+          title: file.name,
           file_name: file.name,
+          storage_bucket: 'contract-documents',
+          storage_path: path,
           file_size: file.size,
           mime_type: file.type || null,
-          doc_type: 'contract',
-          signed: true,
           uploaded_by: currentUser.id,
         });
       }
@@ -318,7 +320,7 @@ export default function ContractsRegistryPage() {
         alert('Could not upload the selected document(s).');
         return;
       }
-      const { error } = await supabase.from('contract_documents').insert(rows);
+      const { error } = await supabase.from('counterparty_documents').insert(rows);
       if (error) {
         alert(`Could not attach the document(s): ${error.message}`);
         return;
@@ -333,7 +335,7 @@ export default function ContractsRegistryPage() {
     }
   };
 
-  const deleteContractDocument = async (doc: ContractDocument) => {
+  const deleteContractDocument = async (doc: CounterpartyDocument) => {
     if (!selectedContract) return;
     const label = doc.file_name || 'this document';
     if (!confirm(`Remove "${label}" from the contract's signed document dossier?`)) return;
@@ -347,20 +349,20 @@ export default function ContractsRegistryPage() {
     }
 
     const supabase = getSupabaseBrowserClient();
-    const { error } = await supabase.from('contract_documents').delete().eq('id', doc.id);
+    const { error } = await supabase.from('counterparty_documents').delete().eq('id', doc.id);
     if (error) {
       alert(`Could not remove the document: ${error.message}`);
       return;
     }
     if (!doc.storage_path.startsWith('data:') && !/^https?:/i.test(doc.storage_path)) {
-      await supabase.storage.from('contract-documents').remove([doc.storage_path]);
+      await supabase.storage.from(doc.storage_bucket).remove([doc.storage_path]);
     }
     notifySuccess(`Document "${label}" removed.`);
     await loadContractDocuments(selectedContract.id);
   };
 
-  const previewContractDocument = async (doc: ContractDocument) => {
-    const url = await resolveContractDocumentUrl(doc.storage_path);
+  const previewContractDocument = async (doc: CounterpartyDocument) => {
+    const url = await resolveContractDocumentUrl(doc);
     if (!url) {
       alert('That document could not be opened — the stored file is missing.');
       return;
@@ -371,10 +373,10 @@ export default function ContractsRegistryPage() {
     setIsPreviewingDoc(true);
   };
 
-  const downloadContractDocument = async (doc: ContractDocument) => {
+  const downloadContractDocument = async (doc: CounterpartyDocument) => {
     const href = doc.storage_path.startsWith('data:')
       ? doc.storage_path
-      : await resolveContractDocumentUrl(doc.storage_path);
+      : await resolveContractDocumentUrl(doc);
     if (!href) {
       alert('That document could not be downloaded — the stored file is missing.');
       return;
@@ -401,15 +403,20 @@ export default function ContractsRegistryPage() {
 
   // Documents for the open contract. Contracts attached before the dossier held a list still expose
   // their single legacy file, so nothing disappears if the backfill has not run yet.
-  const dossierDocs: ContractDocument[] = (() => {
+  const dossierDocs: CounterpartyDocument[] = (() => {
     if (!selectedContract) return [];
     const loaded = contractDocs.contractId === selectedContract.id ? contractDocs.docs : [];
     if (loaded.length > 0) return loaded;
     if (!selectedContract.document_name || !selectedContract.document_url) return [];
     return [{
       id: 'legacy',
+      reference: '',
+      counterparty_id: selectedContract.counterparty_id,
       contract_id: selectedContract.id,
+      category: 'contract',
+      title: selectedContract.document_name,
       file_name: selectedContract.document_name,
+      storage_bucket: 'contract-documents',
       storage_path: selectedContract.document_url,
       uploaded_at: selectedContract.document_uploaded_at,
     }];
@@ -499,15 +506,17 @@ export default function ContractsRegistryPage() {
       document_uploaded_at: newDocName ? new Date().toISOString() : undefined
     });
     if (created && newDocName && newDocUrl) {
-      const { error } = await getSupabaseBrowserClient().from('contract_documents').insert({
+      const { error } = await getSupabaseBrowserClient().from('counterparty_documents').insert({
+        counterparty_id: created.counterparty_id,
         contract_id: created.id,
-        storage_path: newDocUrl,
+        category: 'contract',
+        title: newDocName,
         file_name: newDocName,
-        doc_type: 'contract',
-        signed: true,
+        storage_bucket: 'contract-documents',
+        storage_path: newDocUrl,
         uploaded_by: currentUser.id,
       });
-      if (error) console.error('[contract_documents] attach failed:', error.message);
+      if (error) console.error('[counterparty_documents] attach failed:', error.message);
     }
     setNewDocName('');
     setNewDocUrl('');
@@ -1141,6 +1150,7 @@ export default function ContractsRegistryPage() {
                                 {doc.file_name || 'Contract document'}
                               </p>
                               <p className="ui-meta text-[11px] mt-0.5 truncate">
+                                {doc.reference && <span className="font-semibold">{doc.reference} · </span>}
                                 {doc.uploaded_at ? formatDate(doc.uploaded_at.split('T')[0]) : 'Date unknown'}
                                 {formatFileSizeSuffix(doc.file_size)}
                                 {doc.id === 'legacy' ? ' · legacy attachment' : ''}

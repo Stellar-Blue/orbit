@@ -589,7 +589,7 @@ export interface Contract {
   /** Share of the billed amount the prime contractor retains, in percent. */
   prime_fee_pct?: number | null;
   notes?: string;
-  /** Legacy single attachment (pre multi-document dossier); `contract_documents` is the source of truth. */
+  /** Legacy single attachment (pre multi-document dossier); `counterparty_documents` is the source of truth. */
   document_name?: string;
   document_url?: string;
   document_uploaded_at?: string;
@@ -1047,21 +1047,32 @@ export interface ContractSchedule {
   amount: number;
 }
 
-/** One attachment in a contract's signed-document dossier (multiple per contract). */
-export interface ContractDocument {
+/** What a counterparty document is: an offer we sent, a contract copy, or anything else. */
+export type CounterpartyDocumentCategory = 'offer' | 'contract' | 'other';
+
+/** One file in a counterparty's document register, including contract dossier files. */
+export interface CounterpartyDocument {
   id: string;
-  contract_id: string;
-  /** Original file name; null on rows written before names were captured. */
-  file_name?: string | null;
-  /** Supabase Storage object path, or a legacy data:/public URL from the single-document era. */
+  /** Random reference the client can quote back, e.g. DOC-2026-482917. Empty only for a legacy contract attachment. */
+  reference: string;
+  counterparty_id: string;
+  /** Set for contract copies; null for offers and other documents. */
+  contract_id?: string | null;
+  category: CounterpartyDocumentCategory;
+  title: string;
+  document_date?: string | null;
+  notes?: string | null;
+  /** Original file name. */
+  file_name: string;
+  /** Bucket the file was stored in: `counterparty-documents` or `contract-documents`. */
+  storage_bucket: string;
+  /** Supabase Storage object path, or a legacy data:/public URL. */
   storage_path: string;
-  version?: number;
-  doc_type?: string;
-  signed?: boolean;
   file_size?: number | null;
   mime_type?: string | null;
   uploaded_by?: string | null;
   uploaded_at?: string;
+  created_at?: string;
 }
 
 export type InvoiceDirection = 'outgoing' | 'incoming';
