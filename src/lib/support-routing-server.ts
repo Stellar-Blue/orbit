@@ -1,0 +1,515 @@
+import { SupabaseClient } from '@supabase/supabase-js';
+import { getVaultSecret } from '@/lib/integrations/server';
+import { graphSendMail } from '@/lib/integrations/outlook';
+import {
+  applyProductlaneEvent,
+  buildNotificationMessage,
+  companySupportStats,
+  CompanySupportStats,
+  ConversationMessage,
+  CrmEmail,
+  emailDomain,
+  firstManagerReplyAt,
+  NotificationKind,
+  parseProductlaneEvent,
+  parseTimeline,
+  productlaneLinkToSet,
+  readTimeline,
+  SupportThread,
+  ThreadNotStoredError,
+  TimelineFacts,
+} from '@/lib/support-routing';
+
+/**
+ * I/O around the support-routing rules: Productlane API, Attio API, Graph mail and Orbit's tables.
+ * Secrets live in Supabase Vault; the non-secret settings in `integration_settings` (provider
+ * `productlane`), which every employee can read.
+ */
+
+const ATTIO_API = 'https://api.attio.com/v2';
+const PRODUCTLANE_API = 'https://productlane.com/api/v2';
+const REQUEST_TIMEOUT_MS = 15_000;
+/** An event that failed this many times stays failed and needs a person. */
+export const MAX_EVENT_ATTEMPTS = 5;
+/** A claim older than this belongs to a run that died; the retry job takes the event back. */
+const STALE_CLAIM_MS = 10 * 60 * 1000;
+
+export const WEBHOOK_SECRET_NAME = 'productlane:webhook_secret';
+const PRODUCTLANE_KEY_NAME = 'productlane:api_key';
+const ATTIO_KEY_NAME = 'attio:api_key';
+
+const ACCOUNT_MANAGER_SLUGS = ['account_manager', 'second_account_manager'];
+
+/** The company attributes Orbit owns in Attio, created by `ensureCompanyAttributes`. */
+export const COMPANY_ATTRIBUTES = [
+  { api_slug: 'productlane_link', title: 'Productlane link', type: 'text' },
+  { api_slug: 'awaiting_first_response', title: 'Awaiting first response', type: 'checkbox' },
+  { api_slug: 'last_ticket_at', title: 'Last ticket at', type: 'timestamp' },
+  { api_slug: 'open_tickets', title: 'Open tickets', type: 'number' },
+  { api_slug: 'resolved_by_agent_total', title: 'Resolved by Agent, total', type: 'number' },
+  { api_slug: 'tickets_last_90_days', title: 'Tickets last 90 days', type: 'number' },
+  { api_slug: 'resolved_by_agent_last_90_days', title: 'Resolved by Agent, last 90 days', type: 'number' },
+  { api_slug: 'avg_first_response_hours_90_days', title: 'Avg first response, last 90 days (hours)', type: 'number' },
+];
+
+export interface SupportRoutingConfig {
+  attioKey: string;
+  productlaneKey: string;
+  supportMailbox: string;
+  threadUrlTemplate: string;
+  companyUrlTemplate: string;
+  agentActorId: string;
+}
+
+export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<SupportRoutingConfig> {
+  const [attioKey, productlaneKey, settings] = await Promise.all([
+    getVaultSecret(admin, ATTIO_KEY_NAME),
+    getVaultSecret(admin, PRODUCTLANE_KEY_NAME),
+    admin.from('integration_settings').select('key,value').eq('provider', 'productlane'),
+  ]);
+  if (settings.error) throw new Error(`Could not read productlane settings: ${settings.error.message}`);
+  const values = new Map((settings.data || []).map(row => [row.key as string, String(row.value ?? '')]));
+  const config: SupportRoutingConfig = {
+    attioKey: attioKey || '',
+    productlaneKey: productlaneKey || '',
+    supportMailbox: values.get('support_mailbox') || '',
+    threadUrlTemplate: values.get('thread_url_template') || '',
+    companyUrlTemplate: values.get('company_url_template') || '',
+    agentActorId: values.get('agent_actor_id') || '',
+  };
+  const missing = Object.entries(config).filter(([, value]) => !value).map(([name]) => name);
+  if (missing.length) throw new Error(`Support routing is not configured: missing ${missing.join(', ')}`);
+  return config;
+}
+
+// ---------- Attio ----------
+
+async function attio(config: SupportRoutingConfig, path: string, init: RequestInit = {}): Promise<Record<string, unknown>> {
+  const response = await fetch(`${ATTIO_API}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${config.attioKey}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Attio ${init.method || 'GET'} ${path} failed with HTTP ${response.status}: ${detail.slice(0, 200)}`);
+  }
+  return response.json();
+}
+
+type AttioValues = Record<string, Array<Record<string, unknown>>>;
+
+async function findCompanyIdByDomain(config: SupportRoutingConfig, domain: string): Promise<string | null> {
+  const result = await attio(config, '/objects/companies/records/query', {
+    method: 'POST',
+    body: JSON.stringify({ filter: { domains: { domain: { $eq: domain } } }, limit: 1 }),
+  });
+  const records = result.data as Array<{ id: { record_id: string } }>;
+  return records[0]?.id.record_id ?? null;
+}
+
+async function getCompanyValues(config: SupportRoutingConfig, companyId: string): Promise<AttioValues> {
+  const result = await attio(config, `/objects/companies/records/${companyId}`);
+  const record = result.data as { values: AttioValues };
+  return record.values;
+}
+
+async function updateCompany(config: SupportRoutingConfig, companyId: string, values: Record<string, unknown>): Promise<void> {
+  await attio(config, `/objects/companies/records/${companyId}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ data: { values } }),
+  });
+}
+
+async function workspaceMemberEmails(config: SupportRoutingConfig): Promise<Map<string, string>> {
+  const result = await attio(config, '/workspace_members');
+  const members = result.data as Array<{ id: { workspace_member_id: string }; email_address: string }>;
+  return new Map(members.map(member => [member.id.workspace_member_id, member.email_address.toLowerCase()]));
+}
+
+interface ClientAccount {
+  name: string;
+  managerEmails: string[];
+}
+
+async function getClientAccount(config: SupportRoutingConfig, companyId: string, members: Map<string, string>): Promise<ClientAccount> {
+  const values = await getCompanyValues(config, companyId);
+  const managerEmails = ACCOUNT_MANAGER_SLUGS
+    .map(slug => values[slug]?.[0]?.referenced_actor_id as string | undefined)
+    .map(memberId => (memberId ? members.get(memberId) : undefined))
+    .filter((email): email is string => !!email);
+  const name = (values.name?.[0]?.value as string | undefined) || 'Unknown client';
+  return { name, managerEmails };
+}
+
+/** Emails Attio synced with the contact since the handoff. Endpoint and shape still to be confirmed against Attio's API reference. */
+async function listEmailsWithContact(config: SupportRoutingConfig, contactEmail: string, since: string): Promise<CrmEmail[]> {
+  const query = new URLSearchParams({ participant_email_address: contactEmail, sent_at_gt: since, limit: '100' });
+  const result = await attio(config, `/emails?${query.toString()}`);
+  const emails = result.data as Array<{
+    sent_at: string;
+    from: { email_address: string };
+    to?: Array<{ email_address: string }>;
+    cc?: Array<{ email_address: string }>;
+  }>;
+  return emails.map(email => ({
+    from: email.from.email_address,
+    recipients: [...(email.to || []), ...(email.cc || [])].map(recipient => recipient.email_address),
+    sentAt: email.sent_at,
+  }));
+}
+
+/** Creates the Orbit-owned company attributes that do not exist yet. Safe to run on every daily job. */
+export async function ensureCompanyAttributes(config: SupportRoutingConfig): Promise<string[]> {
+  const result = await attio(config, '/objects/companies/attributes');
+  const existing = new Set((result.data as Array<{ api_slug: string }>).map(attribute => attribute.api_slug));
+  const missing = COMPANY_ATTRIBUTES.filter(attribute => !existing.has(attribute.api_slug));
+  for (const attribute of missing) {
+    await attio(config, '/objects/companies/attributes', {
+      method: 'POST',
+      body: JSON.stringify({
+        data: {
+          ...attribute,
+          description: 'Maintained by Orbit from Productlane. Do not edit.',
+          is_required: false,
+          is_unique: false,
+          is_multiselect: false,
+          config: {},
+        },
+      }),
+    });
+  }
+  return missing.map(attribute => attribute.api_slug);
+}
+
+function statsToAttioValues(stats: CompanySupportStats): Record<string, unknown> {
+  return {
+    awaiting_first_response: stats.awaiting_first_response,
+    last_ticket_at: stats.last_ticket_at ?? [],
+    open_tickets: stats.open_tickets,
+    resolved_by_agent_total: stats.resolved_by_agent_total,
+    tickets_last_90_days: stats.tickets_last_90_days,
+    resolved_by_agent_last_90_days: stats.resolved_by_agent_last_90_days,
+    avg_first_response_hours_90_days: stats.avg_first_response_hours_90_days ?? [],
+  };
+}
+
+/** Rewrites the company's support attributes from Orbit's thread table, and sets the Productlane link if empty. */
+export async function syncCompany(admin: SupabaseClient, config: SupportRoutingConfig, companyId: string): Promise<void> {
+  const { data, error } = await admin.from('productlane_threads').select('*').eq('attio_company_id', companyId);
+  if (error) throw new Error(`Could not read threads of Attio company ${companyId}: ${error.message}`);
+  const threads = (data || []) as SupportThread[];
+
+  const values = statsToAttioValues(companySupportStats(threads, Date.now()));
+  const companyValues = await getCompanyValues(config, companyId);
+  const existingLink = (companyValues.productlane_link?.[0]?.value as string | undefined) || null;
+  const productlaneCompanyId = threads.find(thread => thread.productlane_company_id)?.productlane_company_id ?? null;
+  const link = productlaneLinkToSet(existingLink, config.companyUrlTemplate, productlaneCompanyId);
+  if (link) values.productlane_link = link;
+
+  await updateCompany(config, companyId, values);
+}
+
+// ---------- Productlane ----------
+
+async function threadTimeline(config: SupportRoutingConfig, threadId: string) {
+  const response = await fetch(`${PRODUCTLANE_API}/threads/${encodeURIComponent(threadId)}/timeline`, {
+    headers: { Authorization: `Bearer ${config.productlaneKey}`, Accept: 'application/json' },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) throw new Error(`Productlane timeline of thread ${threadId} failed with HTTP ${response.status}`);
+  const body = await response.json();
+  return parseTimeline(body);
+}
+
+// ---------- Events ----------
+
+interface StoredEvent {
+  event_id: string;
+  event_type: string;
+  thread_id: string;
+  payload: unknown;
+  received_at: string;
+  attempts: number;
+}
+
+/** Stores a verified delivery. Returns false for a duplicate Productlane-Event-Id. */
+export async function storeEvent(admin: SupabaseClient, eventId: string, body: unknown): Promise<{ stored: boolean; threadId: string | null }> {
+  const receivedAt = new Date().toISOString();
+  const event = parseProductlaneEvent(body, receivedAt);
+  const row = {
+    event_id: eventId,
+    event_type: event?.type || 'unknown',
+    thread_id: event?.threadId ?? null,
+    payload: body,
+    received_at: receivedAt,
+    status: event ? 'pending' : 'skipped',
+    result: event ? null : 'no thread id in payload',
+  };
+  const { data, error } = await admin
+    .from('productlane_events')
+    .upsert(row, { onConflict: 'event_id', ignoreDuplicates: true })
+    .select('event_id');
+  if (error) throw new Error(`Could not store Productlane event ${eventId}: ${error.message}`);
+  return { stored: (data || []).length > 0, threadId: event?.threadId ?? null };
+}
+
+async function finishEvent(admin: SupabaseClient, eventId: string, status: 'processed' | 'skipped' | 'failed', result: string): Promise<void> {
+  const { error } = await admin
+    .from('productlane_events')
+    .update({ status, result, processed_at: new Date().toISOString() })
+    .eq('event_id', eventId);
+  if (error) console.error('productlane event result not saved', eventId, error.message);
+}
+
+async function conversationOf(admin: SupabaseClient, threadId: string): Promise<ConversationMessage[]> {
+  const { data, error } = await admin
+    .from('productlane_events')
+    .select('payload, received_at')
+    .eq('thread_id', threadId)
+    .like('event_type', 'message.%')
+    .order('received_at');
+  if (error) throw new Error(`Could not read the conversation of thread ${threadId}: ${error.message}`);
+  return (data || [])
+    .map(row => parseProductlaneEvent(row.payload, row.received_at as string))
+    .filter(event => !!event?.text)
+    .map(event => ({
+      author: event!.authorType === 'ai' ? 'Productlane Agent' : event!.authorName || 'Client',
+      text: event!.text!,
+      at: event!.occurredAt,
+    }));
+}
+
+async function notifyAccountManagers(
+  admin: SupabaseClient,
+  config: SupportRoutingConfig,
+  kind: NotificationKind,
+  thread: SupportThread,
+  client: ClientAccount
+): Promise<void> {
+  const conversation = await conversationOf(admin, thread.thread_id);
+  const message = buildNotificationMessage({
+    kind,
+    thread,
+    clientName: client.name,
+    managerEmails: client.managerEmails,
+    conversation,
+    threadUrl: config.threadUrlTemplate.replace('{threadId}', encodeURIComponent(thread.thread_id)),
+    supportMailbox: config.supportMailbox,
+  });
+  const sent = await graphSendMail(config.supportMailbox, message);
+  if (!sent.ok) throw new Error(`Graph sendMail for thread ${thread.thread_id} failed with HTTP ${sent.status} ${sent.code ?? ''}`);
+}
+
+/** Resolves the Attio company of a new thread's contact; null means "client not mapped". */
+async function mapClient(config: SupportRoutingConfig, contactEmail: string | undefined): Promise<string | null> {
+  const domain = contactEmail ? emailDomain(contactEmail) : null;
+  if (!domain) return null;
+  return findCompanyIdByDomain(config, domain);
+}
+
+async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig, stored: StoredEvent, members: () => Promise<Map<string, string>>): Promise<string> {
+  const event = parseProductlaneEvent(stored.payload, stored.received_at);
+  if (!event) return 'skipped: no thread id in payload';
+
+  const { data: currentRow, error } = await admin.from('productlane_threads').select('*').eq('thread_id', event.threadId).maybeSingle();
+  if (error) throw new Error(`Could not read thread ${event.threadId}: ${error.message}`);
+  const current = currentRow as SupportThread | null;
+
+  const attioCompanyId = event.type === 'thread.created' && !current ? await mapClient(config, event.contactEmail) : null;
+  let facts: TimelineFacts | null = null;
+  if (event.type === 'thread.status_changed' && current) {
+    const timeline = await threadTimeline(config, event.threadId);
+    facts = readTimeline(timeline, config.agentActorId, current.handed_off_at ?? current.created_at);
+  }
+
+  const outcome = applyProductlaneEvent(event, current, attioCompanyId, facts);
+  if (outcome.skipped) return `skipped: ${outcome.skipped}`;
+
+  const companyId = outcome.thread.attio_company_id;
+  let client: ClientAccount | null = null;
+  if (companyId) client = await getClientAccount(config, companyId, await members());
+  const mapped = !!client && client.managerEmails.length > 0;
+  if (outcome.notify && mapped) {
+    // Sent before the state is saved: a failure leaves the event for a retry instead of losing the email.
+    await notifyAccountManagers(admin, config, outcome.notify, outcome.thread, client!);
+  }
+
+  const { error: saveError } = await admin.from('productlane_threads').upsert(outcome.thread, { onConflict: 'thread_id' });
+  if (saveError) throw new Error(`Could not save thread ${event.threadId}: ${saveError.message}`);
+
+  if (!mapped) {
+    console.warn('productlane thread: client not mapped', event.threadId, outcome.thread.contact_email);
+    return 'processed: client not mapped';
+  }
+  await syncCompany(admin, config, companyId!);
+  return outcome.notify ? `processed: ${outcome.notify} email sent` : 'processed';
+}
+
+/** Claims the event atomically, so concurrent runs never handle one delivery twice. */
+async function claimEvent(admin: SupabaseClient, eventId: string): Promise<StoredEvent | null> {
+  const staleBefore = new Date(Date.now() - STALE_CLAIM_MS).toISOString();
+  const { data, error } = await admin
+    .from('productlane_events')
+    .update({ status: 'processing', claimed_at: new Date().toISOString() })
+    .eq('event_id', eventId)
+    .or(`status.in.(pending,failed),and(status.eq.processing,claimed_at.lt.${staleBefore})`)
+    .lt('attempts', MAX_EVENT_ATTEMPTS)
+    .select('event_id, event_type, thread_id, payload, received_at, attempts')
+    .maybeSingle();
+  if (error) throw new Error(`Could not claim Productlane event ${eventId}: ${error.message}`);
+  if (!data) return null;
+  const attempts = (data.attempts as number) + 1;
+  await admin.from('productlane_events').update({ attempts }).eq('event_id', eventId);
+  return { ...(data as StoredEvent), attempts };
+}
+
+export interface EventRunSummary {
+  processed: number;
+  skipped: number;
+  failed: number;
+}
+
+/** Processes the thread's waiting events in the order they arrived. */
+export async function processThreadEvents(admin: SupabaseClient, threadIds: string[]): Promise<EventRunSummary> {
+  const summary: EventRunSummary = { processed: 0, skipped: 0, failed: 0 };
+  if (!threadIds.length) return summary;
+
+  const config = await loadSupportRoutingConfig(admin);
+  let memberCache: Map<string, string> | null = null;
+  const members = async () => {
+    memberCache ??= await workspaceMemberEmails(config);
+    return memberCache;
+  };
+
+  const { data, error } = await admin
+    .from('productlane_events')
+    .select('event_id')
+    .in('thread_id', threadIds)
+    .in('status', ['pending', 'failed', 'processing'])
+    .lt('attempts', MAX_EVENT_ATTEMPTS)
+    .order('received_at');
+  if (error) throw new Error(`Could not list Productlane events: ${error.message}`);
+
+  for (const { event_id: eventId } of data || []) {
+    const stored = await claimEvent(admin, eventId as string);
+    if (!stored) continue;
+    try {
+      const result = await processEvent(admin, config, stored, members);
+      const status = result.startsWith('skipped') ? 'skipped' : 'processed';
+      summary[status] += 1;
+      console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, result);
+      await finishEvent(admin, stored.event_id, status, result);
+    } catch (failure) {
+      summary.failed += 1;
+      const message = failure instanceof Error ? failure.message : String(failure);
+      const giveUp = stored.attempts >= MAX_EVENT_ATTEMPTS && !(failure instanceof ThreadNotStoredError);
+      const log = giveUp ? console.error : console.warn;
+      log('productlane event failed', stored.event_id, stored.event_type, stored.thread_id, `attempt ${stored.attempts}`, message);
+      await finishEvent(admin, stored.event_id, 'failed', message);
+    }
+  }
+  return summary;
+}
+
+/** Threads with events still waiting, for the retry job. */
+export async function threadsWithWaitingEvents(admin: SupabaseClient): Promise<string[]> {
+  const { data, error } = await admin
+    .from('productlane_events')
+    .select('thread_id')
+    .in('status', ['pending', 'failed', 'processing'])
+    .lt('attempts', MAX_EVENT_ATTEMPTS)
+    .not('thread_id', 'is', null);
+  if (error) throw new Error(`Could not list waiting Productlane events: ${error.message}`);
+  return [...new Set((data || []).map(row => row.thread_id as string))];
+}
+
+// ---------- First response ----------
+
+export interface FirstResponseSummary {
+  checked: number;
+  answered: number;
+  failed: number;
+}
+
+/** Records the first account manager reply of every handed-off thread still waiting, then refreshes its company. */
+export async function checkFirstResponses(admin: SupabaseClient): Promise<FirstResponseSummary> {
+  const summary: FirstResponseSummary = { checked: 0, answered: 0, failed: 0 };
+  const { data, error } = await admin
+    .from('productlane_threads')
+    .select('*')
+    .eq('status', 'open')
+    .not('handed_off_at', 'is', null)
+    .is('first_response_at', null)
+    .not('attio_company_id', 'is', null);
+  if (error) throw new Error(`Could not list threads awaiting a first response: ${error.message}`);
+  const waiting = (data || []) as SupportThread[];
+  if (!waiting.length) return summary;
+
+  const config = await loadSupportRoutingConfig(admin);
+  const members = await workspaceMemberEmails(config);
+  const answeredCompanies = new Set<string>();
+
+  for (const thread of waiting) {
+    summary.checked += 1;
+    try {
+      const client = await getClientAccount(config, thread.attio_company_id!, members);
+      const emails = await listEmailsWithContact(config, thread.contact_email, thread.handed_off_at!);
+      const repliedAt = firstManagerReplyAt(emails, client.managerEmails, thread.contact_email, thread.handed_off_at!);
+      if (!repliedAt) continue;
+      const { error: saveError } = await admin
+        .from('productlane_threads')
+        .update({ first_response_at: repliedAt })
+        .eq('thread_id', thread.thread_id);
+      if (saveError) throw new Error(saveError.message);
+      summary.answered += 1;
+      answeredCompanies.add(thread.attio_company_id!);
+    } catch (failure) {
+      summary.failed += 1;
+      console.error('productlane first-response check failed', thread.thread_id, failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+
+  for (const companyId of answeredCompanies) {
+    try {
+      await syncCompany(admin, config, companyId);
+    } catch (failure) {
+      summary.failed += 1;
+      console.error('productlane attio company sync failed', companyId, failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+  return summary;
+}
+
+// ---------- Daily stats ----------
+
+export interface DailyStatsSummary {
+  createdAttributes: string[];
+  synced: number;
+  failed: number;
+}
+
+/** Creates missing attributes, then rewrites every mapped company so the 90-day windows move on. */
+export async function recomputeDailyStats(admin: SupabaseClient): Promise<DailyStatsSummary> {
+  const config = await loadSupportRoutingConfig(admin);
+  const createdAttributes = await ensureCompanyAttributes(config);
+  const { data, error } = await admin.from('productlane_threads').select('attio_company_id').not('attio_company_id', 'is', null);
+  if (error) throw new Error(`Could not list mapped companies: ${error.message}`);
+  const companyIds = [...new Set((data || []).map(row => row.attio_company_id as string))];
+
+  const summary: DailyStatsSummary = { createdAttributes, synced: 0, failed: 0 };
+  for (const companyId of companyIds) {
+    try {
+      await syncCompany(admin, config, companyId);
+      summary.synced += 1;
+    } catch (failure) {
+      summary.failed += 1;
+      console.error('productlane attio company sync failed', companyId, failure instanceof Error ? failure.message : String(failure));
+    }
+  }
+  return summary;
+}

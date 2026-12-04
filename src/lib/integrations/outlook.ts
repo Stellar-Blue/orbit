@@ -142,7 +142,8 @@ async function graphRequest(
     const err = (data.error as { code?: string; message?: string }) || {};
     return { ok: false, status: res.status, code: err.code, message: err.message, retryAfter: Number(res.headers.get('retry-after') || 0) };
   }
-  if (method === 'DELETE') return { ok: true };
+  // DELETE and sendMail (202) answer with no body.
+  if (method === 'DELETE' || res.status === 202) return { ok: true };
   const data = await res.json();
   return { ok: true, event: data };
 }
@@ -153,6 +154,11 @@ export async function graphCreateEvent(mailboxEmail: string, payload: GraphEvent
 
 export async function graphPatchEvent(mailboxEmail: string, eventId: string, payload: Partial<GraphEventPayload>, token?: string): Promise<GraphResult> {
   return graphRequest('PATCH', `${GRAPH_BASE}/users/${encodeURIComponent(mailboxEmail)}/calendar/events/${eventId}`, payload, token);
+}
+
+/** Sends as `mailbox` (application Mail.Send). Graph answers 202 with no body. */
+export async function graphSendMail(mailbox: string, message: Record<string, unknown>): Promise<GraphResult> {
+  return graphRequest('POST', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/sendMail`, { message, saveToSentItems: true });
 }
 
 export async function graphGetEvent(mailboxEmail: string, eventId: string): Promise<GraphResult> {

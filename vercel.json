@@ -23,6 +23,14 @@
     {
       "path": "/api/cron/remote-registration-reminder",
       "schedule": "0 7 * * *"
+    },
+    {
+      "path": "/api/cron/productlane-first-response",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron/productlane-daily",
+      "schedule": "15 5 * * *"
     }
   ]
 }

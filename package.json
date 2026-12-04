@@ -29,7 +29,8 @@
     "test:office": "node --import ./scripts/lib/ts-alias-loader.mjs scripts/verify-office-layout.mjs",
     "test:roomsync": "node --import ./scripts/lib/ts-alias-loader.mjs scripts/verify-outlook-room-provisioning.mjs",
     "test:avatar": "node --import ./scripts/lib/ts-alias-loader.mjs scripts/verify-avatar.mjs",
-    "test:redirects": "node --import ./scripts/lib/ts-alias-loader.mjs scripts/verify-redirects.mjs"
+    "test:redirects": "node --import ./scripts/lib/ts-alias-loader.mjs scripts/verify-redirects.mjs",
+    "test:support": "node --import ./scripts/lib/ts-alias-loader.mjs scripts/verify-support-routing.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",
