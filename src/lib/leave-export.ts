@@ -8,13 +8,16 @@ import type { LeaveRequest, LeaveStatus, LeaveType, Profile } from './types';
  * leave straddling a month boundary still shows up in both months.
  */
 
-export type LeaveExportPeriod = 'full_year' | 'ytd' | 'month';
+export type LeaveExportPeriod = 'full_year' | 'ytd' | 'month' | 'custom';
 
 export interface LeaveExportFilters {
   year: number;
   period: LeaveExportPeriod;
   /** 1–12. Only read when `period === 'month'`. */
   month: number;
+  /** Inclusive ISO `yyyy-MM-dd` bounds. Only read when `period === 'custom'`. */
+  customFrom?: string;
+  customTo?: string;
   /** Export only decided, deducted absences instead of every status. */
   approvedOnly: boolean;
   /** Export only employees whose profile is still active. */
@@ -40,6 +43,9 @@ const isoLocal = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad
 /** Inclusive ISO window the report covers. `today` is injectable so "up to today" stays testable. */
 export function leaveExportWindow(f: LeaveExportFilters, today: Date = new Date()) {
   const y = f.year;
+  if (f.period === 'custom' && f.customFrom && f.customTo) {
+    return { from: f.customFrom, to: f.customTo, label: `Custom range (${f.customFrom} → ${f.customTo})` };
+  }
   if (f.period === 'ytd') {
     const yearStart = new Date(y, 0, 1);
     const yearEnd = new Date(y, 11, 31);
@@ -103,6 +109,25 @@ export interface LeaveExportGroup {
 export type LeaveDaysOf = (req: LeaveRequest) => number;
 
 export const workingDaysOf: LeaveDaysOf = req => Number(req.working_days || 0);
+
+/**
+ * Days a leave costs inside `[from, to]`. A leave fully inside keeps its stored `working_days`;
+ * one crossing an edge is recounted on the clipped dates only, so a Q4 report never carries
+ * January days. `countInside` does the recount (it needs schedules and holidays this module lacks).
+ */
+export function clippedDaysOf(
+  window: { from: string; to: string },
+  countInside: (req: LeaveRequest, from: string, to: string) => number,
+): LeaveDaysOf {
+  return req => {
+    if (req.start_date >= window.from && req.end_date <= window.to) {
+      return workingDaysOf(req);
+    }
+    const from = req.start_date > window.from ? req.start_date : window.from;
+    const to = req.end_date < window.to ? req.end_date : window.to;
+    return countInside(req, from, to);
+  };
+}
 
 /** One contiguous block per employee, ordered by surname, newest leave first inside the block. */
 export function groupLeavesByEmployee(

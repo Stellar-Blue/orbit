@@ -200,7 +200,7 @@ function DayAgenda({ day }: { day: DaySchedule }) {
 
 export default function DashboardPage() {
   const { 
-    currentUser, profiles, teams, contracts, leaveRequests, leaveTypes, 
+    currentUser, profiles, teams, contracts, leaveRequests, 
     entitlements, salaries, companyCalendar, ensureCompanyCalendar,
     mandatoryLeaves, publicHolidays, getEmployeeLeaveBalance, integrationExceptions, integrationLastReconciledAt,
     profileRoleHistory, jobRoles, seniorityLevels
@@ -317,22 +317,22 @@ export default function DashboardPage() {
     () => new Map(leaveRequests.map(request => [request.id, request])),
     [leaveRequests]
   );
-  // The request row (and with it the leave type and note) is only returned for admins and the
-  // owner; everyone else sees the span as plain "Out-of-Office".
+  // The request row (and with it the note) is only returned for admins and the owner; everyone
+  // else sees the span as plain "Out-of-Office". The leave type stays off the shared home
+  // calendar for everyone; admins see it on the Leave Control Center calendar.
   const leaveDisplayById = useMemo(() => {
     const byRequest = new Map<string, { displayType: string; note?: string }>();
     companyLeaves.forEach(span => {
       if (!span.leave_request_id) return;
       const request = leaveRequestById.get(span.leave_request_id);
       if (!request) return;
-      const type = leaveTypes.find(lt => lt.id === request.leave_type_id);
       byRequest.set(span.leave_request_id, {
-        displayType: type?.name_en || 'Approved Leave',
+        displayType: 'On Leave',
         note: request.note,
       });
     });
     return byRequest;
-  }, [companyLeaves, leaveRequestById, leaveTypes]);
+  }, [companyLeaves, leaveRequestById]);
 
   const calendarDays = useMemo(() => {
     // Only the month grid greys the spill-over days of the neighbouring months; a day or week

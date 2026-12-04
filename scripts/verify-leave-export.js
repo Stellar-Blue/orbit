@@ -86,6 +86,15 @@ check('scope label lists every filter', L.leaveExportScopeLabel({ year: 2026, pe
 check('scope label omits employees for personal reports', L.leaveExportScopeLabel({ year: 2026, period: 'month', month: 3, approvedOnly: true, activeOnly: false }, today, { employees: false }), 'Single month (March 2026) · approved & deducted only');
 check('employees helper filters departed', L.leaveExportEmployees(profiles, true).map(p => p.id), ['p1', 'p3']);
 
+// Custom range (accountant Q4): keeps the Dec→Jan straddle, and only its in-range days count.
+const q4 = { ...base, period: 'custom', customFrom: '2026-10-01', customTo: '2026-12-31' };
+check('custom range → overlapping leaves only', ids(L.filterLeaveExport(leaves, q4, profiles, today)), ['l6']);
+check('custom range label', L.leaveExportWindow(q4, today).label, 'Custom range (2026-10-01 → 2026-12-31)');
+const stubCount = (req, from, to) => `${from}..${to}`;
+const q4Days = L.clippedDaysOf(L.leaveExportWindow(q4, today), stubCount);
+check('clipped days recount a straddling leave on in-range dates', q4Days(leaves[5]), '2026-12-28..2026-12-31');
+check('clipped days keep stored days when fully inside', L.clippedDaysOf(L.leaveExportWindow(base, today), stubCount)(leaves[0]), 5);
+
 // XLSX round-trip: the detailed ledger sheet starts with the column headers (no title banner).
 const XLSX = require('xlsx');
 const wb = XLSX.utils.book_new();

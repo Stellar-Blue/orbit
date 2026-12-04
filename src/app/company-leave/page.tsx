@@ -6,6 +6,7 @@ import { useAuth } from '@/lib/auth-context';
 import { notifySuccess, notifyValidation } from '@/lib/validation-modal';
 import { Card, Button, Badge, Modal } from '@/components/ui/primitives';
 import { DateRangePicker } from '@/components/leave/date-range-picker';
+import { AdminLeaveCalendar } from '@/components/leave/admin-leave-calendar';
 import { ProfileAvatar } from '@/components/ui/profile-avatar';
 import { 
   Calendar, Clock, CheckCircle2, AlertTriangle, 
@@ -16,8 +17,8 @@ import * as XLSX from 'xlsx';
 import { LeaveRequest, LeaveType } from '@/lib/types';
 import { formatDate, todayKey } from '@/lib/date';
 import {
-  DETAILED_LEDGER_HEADERS, LEAVE_EXPORT_MONTHS, detailedLedgerAoa, filterLeaveExport,
-  groupLeavesByEmployee, leaveCategoryName, leaveExportEmployees, leaveExportScopeLabel,
+  DETAILED_LEDGER_HEADERS, LEAVE_EXPORT_MONTHS, clippedDaysOf, detailedLedgerAoa, filterLeaveExport,
+  groupLeavesByEmployee, leaveCategoryName, leaveExportEmployees, leaveExportScopeLabel, leaveExportWindow,
   type LeaveExportFilters, type LeaveExportPeriod,
 } from '@/lib/leave-export';
 import { countWorkingDays, holidayDates, resolveWorkSchedule } from '@/lib/leave-days';
@@ -45,11 +46,14 @@ export default function CompanyLeaveManagementPage() {
   );
 
   // Tabs
-  const [activeTab, setActiveTab] = useState<'approvals' | 'categories'>('approvals');
+  const [activeTab, setActiveTab] = useState<'approvals' | 'calendar' | 'categories'>('approvals');
 
   // Filter state for approval queue
   const [filterStatus, setFilterStatus] = useState<'all' | 'pending' | 'approved' | 'rejected' | 'mandatory'>('pending');
   const [searchQuery, setSearchQuery] = useState('');
+  // Optional date window for the queue: a leave shows when any of its days fall inside it.
+  const [rangeFrom, setRangeFrom] = useState('');
+  const [rangeTo, setRangeTo] = useState('');
 
   // Rejection explanation modal
   const [rejectModalTarget, setRejectModalTarget] = useState<string | null>(null);
@@ -120,22 +124,57 @@ export default function CompanyLeaveManagementPage() {
   const [exportMonth, setExportMonth] = useState(() => new Date().getMonth() + 1);
   const [exportApprovedOnly, setExportApprovedOnly] = useState(false);
   const [exportActiveOnly, setExportActiveOnly] = useState(false);
+  const [exportCustomFrom, setExportCustomFrom] = useState('');
+  const [exportCustomTo, setExportCustomTo] = useState('');
 
   const exportFilters: LeaveExportFilters = {
     year: exportYear, period: exportPeriod, month: exportMonth,
+    customFrom: exportCustomFrom, customTo: exportCustomTo,
     approvedOnly: exportApprovedOnly, activeOnly: exportActiveOnly,
+  };
+  const isCustomRangeInvalid = exportPeriod === 'custom'
+    && (!exportCustomFrom || !exportCustomTo || exportCustomFrom > exportCustomTo);
+
+  /** Carry the queue's date filter into the export so "filter, then export" needs no retyping. */
+  const openExportModal = () => {
+    if (rangeFrom && rangeTo) {
+      setExportPeriod('custom');
+      setExportCustomFrom(rangeFrom);
+      setExportCustomTo(rangeTo);
+    }
+    setIsExportModalOpen(true);
   };
   /** Exactly the leaves the "Generate" button will write to the ledger sheet. */
   const exportLeaves = useMemo(
     () => filterLeaveExport(leaveRequests, exportFilters, profiles),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [leaveRequests, exportYear, exportPeriod, exportMonth, exportApprovedOnly, exportActiveOnly, profiles]
+    [leaveRequests, exportYear, exportPeriod, exportMonth, exportCustomFrom, exportCustomTo, exportApprovedOnly, exportActiveOnly, profiles]
   );
+
+  /**
+   * Days each leave costs inside the export window. Leaves crossing the window edge are recounted
+   * on their in-range dates the same way the edit modal costs a range: holidays are skipped, and
+   * regular leaves also skip closure days (those are deducted by the closure's own rows).
+   */
+  const exportDaysOf = useMemo(() => {
+    const holidays = holidayDates(publicHolidays);
+    const holidaysAndClosures = new Set<string>(holidays);
+    mandatoryLeaves.forEach(m => expandDateRange(m.start_date, m.end_date).forEach(d => holidaysAndClosures.add(d)));
+    return clippedDaysOf(leaveExportWindow(exportFilters), (req, from, to) => {
+      const schedule = profiles.find(p => p.id === req.profile_id)?.work_schedule;
+      if (req.origin === 'mandatory') {
+        return countWorkingDays(from, to, schedule, holidays);
+      }
+      return countWorkingDays(from, to, schedule, holidaysAndClosures);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exportYear, exportPeriod, exportMonth, exportCustomFrom, exportCustomTo, profiles, publicHolidays, mandatoryLeaves]);
 
   const handleExportDeductedDays = () => {
     const targetLeaves = exportLeaves;
     const scopedProfiles = leaveExportEmployees(profiles, exportActiveOnly);
     const scopeLabel = leaveExportScopeLabel(exportFilters);
+    const fileTag = exportPeriod === 'custom' ? `${exportCustomFrom}_to_${exportCustomTo}` : String(exportYear);
 
     const wb = XLSX.utils.book_new();
 
@@ -170,14 +209,14 @@ export default function CompanyLeaveManagementPage() {
       // Sheet 2: Detailed Deductions Ledger — grouped per employee, column headers on row 1.
       const detailData: (string | number)[][] = [
         DETAILED_LEDGER_HEADERS,
-        ...detailedLedgerAoa(groupLeavesByEmployee(targetLeaves, profiles), leaveTypes),
+        ...detailedLedgerAoa(groupLeavesByEmployee(targetLeaves, profiles, exportDaysOf), leaveTypes, exportDaysOf),
       ];
 
       const wsSummary = XLSX.utils.aoa_to_sheet(summaryData);
       const wsDetail = XLSX.utils.aoa_to_sheet(detailData);
       XLSX.utils.book_append_sheet(wb, wsSummary, `Summary_${exportYear}`);
       XLSX.utils.book_append_sheet(wb, wsDetail, `Detailed_Ledger_${exportYear}`);
-      XLSX.writeFile(wb, `StellarBlue_Deducted_Leaves_Company_${exportYear}.xlsx`);
+      XLSX.writeFile(wb, `StellarBlue_Deducted_Leaves_Company_${fileTag}.xlsx`);
     } else {
       // Single Employee Report
       const emp = profiles.find(p => p.id === exportScope);
@@ -209,7 +248,7 @@ export default function CompanyLeaveManagementPage() {
             req.start_date,
             req.end_date,
             leaveCategoryName(req, leaveTypes),
-            Number(req.working_days || 0),
+            exportDaysOf(req),
             req.status.toUpperCase(),
             req.origin.toUpperCase(),
             req.note || 'Standard absence record'
@@ -219,7 +258,7 @@ export default function CompanyLeaveManagementPage() {
 
       const ws = XLSX.utils.aoa_to_sheet(empData);
       XLSX.utils.book_append_sheet(wb, ws, `Deducted_Report_${exportYear}`);
-      XLSX.writeFile(wb, `StellarBlue_Deducted_Leaves_${emp ? emp.last_name : 'Employee'}_${exportYear}.xlsx`);
+      XLSX.writeFile(wb, `StellarBlue_Deducted_Leaves_${emp ? emp.last_name : 'Employee'}_${fileTag}.xlsx`);
     }
 
     setIsExportModalOpen(false);
@@ -473,6 +512,8 @@ export default function CompanyLeaveManagementPage() {
       const p = profiles.find(pr => pr.id === req.profile_id);
       const nameMatch = p ? `${p.first_name} ${p.last_name}`.toLowerCase().includes(searchQuery.toLowerCase()) : true;
       if (!nameMatch) return false;
+      if (rangeFrom && req.end_date < rangeFrom) return false;
+      if (rangeTo && req.start_date > rangeTo) return false;
 
       if (filterStatus === 'pending') return req.status === 'pending' || req.status === 'cancellation_requested';
       if (filterStatus === 'approved') return req.status === 'approved' || req.status === 'taken';
@@ -480,7 +521,7 @@ export default function CompanyLeaveManagementPage() {
       if (filterStatus === 'mandatory') return req.origin === 'mandatory';
       return true;
     }).sort((a, b) => b.start_date.localeCompare(a.start_date));
-  }, [leaveRequests, profiles, filterStatus, searchQuery]);
+  }, [leaveRequests, profiles, filterStatus, searchQuery, rangeFrom, rangeTo]);
 
   if (!isAdmin) {
     return (
@@ -521,7 +562,7 @@ export default function CompanyLeaveManagementPage() {
         </div>
         <div className="flex items-center gap-3 shrink-0 flex-wrap">
           <Button
-            onClick={() => setIsExportModalOpen(true)}
+            onClick={openExportModal}
             variant="outline"
             className="text-emerald-700 border-emerald-300 hover:bg-emerald-50 font-extrabold text-xs px-4 py-2 shadow-sm flex items-center gap-2 cursor-pointer"
           >
@@ -577,6 +618,18 @@ export default function CompanyLeaveManagementPage() {
         </button>
 
         <button
+          onClick={() => setActiveTab('calendar')}
+          className={`pb-3 transition-all flex items-center cursor-pointer ${
+            activeTab === 'calendar'
+              ? 'border-b-2 border-[var(--accent)] text-[var(--accent)]'
+              : 'text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Calendar className="w-4 h-4 mr-2" />
+          <span>Leave Calendar</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('categories')}
           className={`pb-3 transition-all flex items-center cursor-pointer ${
             activeTab === 'categories' 
@@ -588,6 +641,15 @@ export default function CompanyLeaveManagementPage() {
           <span>Configure Leave Categories ({leaveTypes.length})</span>
         </button>
       </div>
+
+      {activeTab === 'calendar' && (
+        <AdminLeaveCalendar
+          profiles={profiles}
+          leaveRequests={leaveRequests}
+          leaveTypes={leaveTypes}
+          publicHolidays={publicHolidays}
+        />
+      )}
 
       {/* TAB 1: APPROVALS & MANDATORY CLOSURES */}
       {activeTab === 'approvals' && (
@@ -654,6 +716,13 @@ export default function CompanyLeaveManagementPage() {
                 ))}
               </div>
 
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="text-xs font-extrabold text-slate-500">From</span>
+                <DatePicker value={rangeFrom} onChange={setRangeFrom} max={rangeTo || undefined} aria-label="Leaves from date" className="w-36" />
+                <span className="text-xs font-extrabold text-slate-500">To</span>
+                <DatePicker value={rangeTo} onChange={setRangeTo} min={rangeFrom || undefined} aria-label="Leaves to date" className="w-36" />
+              </div>
+
               <div className="relative min-w-[240px]">
                 <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
@@ -680,8 +749,8 @@ export default function CompanyLeaveManagementPage() {
                   leaveTypes={leaveTypes}
                   getEffectiveDays={getEffectiveDays}
                   externalFilters={{
-                    active: searchQuery.trim().length > 0 || filterStatus !== 'all',
-                    onClear: () => { setSearchQuery(''); setFilterStatus('all'); }
+                    active: searchQuery.trim().length > 0 || filterStatus !== 'all' || !!rangeFrom || !!rangeTo,
+                    onClear: () => { setSearchQuery(''); setFilterStatus('all'); setRangeFrom(''); setRangeTo(''); }
                   }}
                   onApprove={(id) => {
                     const req = leaveRequests.find(r => r.id === id);
@@ -1292,7 +1361,9 @@ export default function CompanyLeaveManagementPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block font-extrabold text-slate-700 uppercase tracking-wider text-[11px] mb-1.5">Target Year</label>
+              <label className="block font-extrabold text-slate-700 uppercase tracking-wider text-[11px] mb-1.5">
+                {exportPeriod === 'custom' ? 'Balance Summary Year' : 'Target Year'}
+              </label>
               <select
                 value={exportYear}
                 onChange={e => setExportYear(Number(e.target.value))}
@@ -1314,8 +1385,22 @@ export default function CompanyLeaveManagementPage() {
                 <option value="full_year">🗓️ Whole year ({exportYear})</option>
                 <option value="ytd">⏱️ Year to date (01/01 → today)</option>
                 <option value="month">📅 Single month…</option>
+                <option value="custom">📆 Custom date range…</option>
               </select>
             </div>
+
+            {exportPeriod === 'custom' && (
+              <>
+                <div>
+                  <label className="block font-extrabold text-slate-700 uppercase tracking-wider text-[11px] mb-1.5">From</label>
+                  <DatePicker value={exportCustomFrom} onChange={setExportCustomFrom} max={exportCustomTo || undefined} className="w-full" />
+                </div>
+                <div>
+                  <label className="block font-extrabold text-slate-700 uppercase tracking-wider text-[11px] mb-1.5">To</label>
+                  <DatePicker value={exportCustomTo} onChange={setExportCustomTo} min={exportCustomFrom || undefined} className="w-full" />
+                </div>
+              </>
+            )}
 
             {exportPeriod === 'month' && (
               <div>
@@ -1375,11 +1460,17 @@ export default function CompanyLeaveManagementPage() {
           </div>
 
           <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 font-medium leading-relaxed">
+            {isCustomRangeInvalid ? (
+              <span className="font-extrabold text-rose-700">Pick a From date on or before the To date.</span>
+            ) : (
+            <>
             <span className="font-extrabold text-slate-800">{leaveExportScopeLabel(exportFilters)}</span>
             {' — '}
             {exportScope === 'all'
               ? `${exportLeaves.length} leave record(s) across ${groupLeavesByEmployee(exportLeaves, profiles).length} employee(s) will be exported (grouped per employee), plus the annual balance summary.`
               : `${exportLeaves.filter(r => r.profile_id === exportScope).length} leave record(s) for the selected employee will be exported.`}
+            </>
+            )}
           </div>
 
           <div className="pt-4 border-t border-slate-100 flex items-center justify-end space-x-2">
@@ -1390,6 +1481,7 @@ export default function CompanyLeaveManagementPage() {
               variant="primary"
               size="sm"
               onClick={handleExportDeductedDays}
+              disabled={isCustomRangeInvalid}
               className="bg-emerald-600 hover:bg-emerald-500 font-black px-5 py-2 shadow-sm text-xs cursor-pointer flex items-center gap-2"
             >
               <Download className="w-4 h-4" /> Generate &amp; Download XLSX
