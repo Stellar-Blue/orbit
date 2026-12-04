@@ -55,6 +55,7 @@ export interface ProductlaneEvent {
   assigneeEmail?: string;
   /** message.* */
   authorType?: string;
+  authorEmail?: string;
   authorName?: string;
   text?: string;
 }
@@ -95,6 +96,7 @@ export function parseProductlaneEvent(body: unknown, receivedAt: string): Produc
     status: asString(data.status),
     assigneeEmail: asString(assignee.email)?.toLowerCase(),
     authorType: asString(data.author_type) || asString(author.type),
+    authorEmail: asString(author.email)?.toLowerCase(),
     authorName: asString(author.name) || asString(author.email),
     text: asString(data.text),
   };
@@ -173,14 +175,15 @@ function hasAgent(channel: string): boolean {
 }
 
 /**
- * The state change and email one event causes. `attioCompanyId` is only read for thread.created;
- * `facts` only for status changes. Throws ThreadNotStoredError when an event arrives before its
- * thread.created, so the caller keeps it for a retry.
+ * The state change and email one event causes. `attioCompanyId` is only read for thread.created,
+ * `managerEmails` only for messages and `facts` only for status changes. Throws ThreadNotStoredError
+ * when an event arrives before its thread.created, so the caller keeps it for a retry.
  */
 export function applyProductlaneEvent(
   event: ProductlaneEvent,
   current: SupportThread | null,
   attioCompanyId: string | null,
+  managerEmails: string[],
   facts: TimelineFacts | null
 ): EventOutcome {
   if (event.type === 'thread.created') {
@@ -209,8 +212,14 @@ export function applyProductlaneEvent(
   if (!current) throw new ThreadNotStoredError(event.threadId);
 
   if (event.type.startsWith('message.')) {
-    if (event.authorType !== AGENT_AUTHOR_TYPE) return { thread: current, notify: null, skipped: 'not an Agent message' };
-    return { thread: { ...current, agent_replied: true }, notify: null };
+    if (event.authorType === AGENT_AUTHOR_TYPE) return { thread: { ...current, agent_replied: true }, notify: null };
+    // An account manager's email joins the thread through the support address on CC.
+    const fromManager = !!event.authorEmail && managerEmails.map(email => email.toLowerCase()).includes(event.authorEmail);
+    const waiting = current.status === 'open' && !!current.handed_off_at && !current.first_response_at;
+    if (!fromManager || !waiting || Date.parse(event.occurredAt) <= Date.parse(current.handed_off_at!)) {
+      return { thread: current, notify: null, skipped: 'not a first response' };
+    }
+    return { thread: { ...current, first_response_at: event.occurredAt }, notify: null };
   }
 
   if (event.type === 'thread.assigned') {
@@ -337,7 +346,8 @@ export interface CrmEmail {
 }
 
 /**
- * When an account manager first wrote to the thread's contact after the handoff. Agent replies and
+ * Nightly fallback for replies sent without the support address on CC: when an account manager
+ * first wrote to the thread's contact after the handoff, from Attio's synced emails. Agent replies and
  * emails between the account managers never match: the sender must be a manager and the contact a recipient.
  */
 export function firstManagerReplyAt(

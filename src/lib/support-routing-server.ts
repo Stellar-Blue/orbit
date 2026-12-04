@@ -327,12 +327,13 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
     facts = readTimeline(timeline, config.agentActorId, current.handed_off_at ?? current.created_at);
   }
 
-  const outcome = applyProductlaneEvent(event, current, attioCompanyId, facts);
-  if (outcome.skipped) return `skipped: ${outcome.skipped}`;
-
-  const companyId = outcome.thread.attio_company_id;
+  const companyId = current ? current.attio_company_id : attioCompanyId;
   let client: ClientAccount | null = null;
   if (companyId) client = await getClientAccount(config, companyId, await members());
+
+  const outcome = applyProductlaneEvent(event, current, attioCompanyId, client?.managerEmails ?? [], facts);
+  if (outcome.skipped) return `skipped: ${outcome.skipped}`;
+
   const mapped = !!client && client.managerEmails.length > 0;
   if (outcome.notify && mapped) {
     // Sent before the state is saved: a failure leaves the event for a retry instead of losing the email.
@@ -374,7 +375,7 @@ export interface EventRunSummary {
   failed: number;
 }
 
-/** Processes the thread's waiting events in the order they arrived. */
+/** Processes the threads' waiting events in the order they arrived, each thread.created first. */
 export async function processThreadEvents(admin: SupabaseClient, threadIds: string[]): Promise<EventRunSummary> {
   const summary: EventRunSummary = { processed: 0, skipped: 0, failed: 0 };
   if (!threadIds.length) return summary;
@@ -388,14 +389,16 @@ export async function processThreadEvents(admin: SupabaseClient, threadIds: stri
 
   const { data, error } = await admin
     .from('productlane_events')
-    .select('event_id')
+    .select('event_id, event_type')
     .in('thread_id', threadIds)
     .in('status', ['pending', 'failed', 'processing'])
     .lt('attempts', MAX_EVENT_ATTEMPTS)
     .order('received_at');
   if (error) throw new Error(`Could not list Productlane events: ${error.message}`);
 
-  for (const { event_id: eventId } of data || []) {
+  // Productlane may deliver a thread's events out of order; the others need the stored thread.
+  const ordered = [...(data || [])].sort((a, b) => Number(b.event_type === 'thread.created') - Number(a.event_type === 'thread.created'));
+  for (const { event_id: eventId } of ordered) {
     const stored = await claimEvent(admin, eventId as string);
     if (!stored) continue;
     try {
@@ -416,7 +419,7 @@ export async function processThreadEvents(admin: SupabaseClient, threadIds: stri
   return summary;
 }
 
-/** Threads with events still waiting, for the retry job. */
+/** Threads with events still waiting, for the nightly retry. */
 export async function threadsWithWaitingEvents(admin: SupabaseClient): Promise<string[]> {
   const { data, error } = await admin
     .from('productlane_events')
@@ -428,7 +431,7 @@ export async function threadsWithWaitingEvents(admin: SupabaseClient): Promise<s
   return [...new Set((data || []).map(row => row.thread_id as string))];
 }
 
-// ---------- First response ----------
+// ---------- First response (nightly fallback) ----------
 
 export interface FirstResponseSummary {
   checked: number;
@@ -436,7 +439,10 @@ export interface FirstResponseSummary {
   failed: number;
 }
 
-/** Records the first account manager reply of every handed-off thread still waiting, then refreshes its company. */
+/**
+ * The message webhook records replies sent with the support address on CC. This catches the rest
+ * from Attio's synced emails. The nightly stats run afterwards writes the result to Attio.
+ */
 export async function checkFirstResponses(admin: SupabaseClient): Promise<FirstResponseSummary> {
   const summary: FirstResponseSummary = { checked: 0, answered: 0, failed: 0 };
   const { data, error } = await admin
@@ -452,7 +458,6 @@ export async function checkFirstResponses(admin: SupabaseClient): Promise<FirstR
 
   const config = await loadSupportRoutingConfig(admin);
   const members = await workspaceMemberEmails(config);
-  const answeredCompanies = new Set<string>();
 
   for (const thread of waiting) {
     summary.checked += 1;
@@ -467,19 +472,9 @@ export async function checkFirstResponses(admin: SupabaseClient): Promise<FirstR
         .eq('thread_id', thread.thread_id);
       if (saveError) throw new Error(saveError.message);
       summary.answered += 1;
-      answeredCompanies.add(thread.attio_company_id!);
     } catch (failure) {
       summary.failed += 1;
       console.error('productlane first-response check failed', thread.thread_id, failure instanceof Error ? failure.message : String(failure));
-    }
-  }
-
-  for (const companyId of answeredCompanies) {
-    try {
-      await syncCompany(admin, config, companyId);
-    } catch (failure) {
-      summary.failed += 1;
-      console.error('productlane attio company sync failed', companyId, failure instanceof Error ? failure.message : String(failure));
     }
   }
   return summary;

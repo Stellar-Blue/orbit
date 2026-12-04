@@ -1,18 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireCronSecret } from '@/lib/integrations/api-helpers';
 import { getAdminClient } from '@/lib/integrations/server';
-import { recomputeDailyStats } from '@/lib/support-routing-server';
+import { checkFirstResponses, processThreadEvents, recomputeDailyStats, threadsWithWaitingEvents } from '@/lib/support-routing-server';
 
 export const maxDuration = 300;
 
-/** Daily: creates missing Orbit attributes in Attio and recomputes every client's 90-day support stats. */
+/**
+ * Nightly safety net for the Productlane webhook: retries events whose processing failed, picks up
+ * account manager replies sent without the support address on CC from Attio, then creates missing
+ * Orbit attributes and rewrites every client's support stats in Attio.
+ */
 export async function GET(request: NextRequest) {
   const unauthorized = requireCronSecret(request);
   if (unauthorized) return unauthorized;
 
   const admin = getAdminClient();
   try {
-    const summary = await recomputeDailyStats(admin);
+    const waitingThreads = await threadsWithWaitingEvents(admin);
+    const events = await processThreadEvents(admin, waitingThreads);
+    const firstResponses = await checkFirstResponses(admin);
+    const stats = await recomputeDailyStats(admin);
+    const summary = { events, firstResponses, stats };
     console.info('cron/productlane-daily', JSON.stringify(summary));
     return NextResponse.json({ success: true, job: 'cron/productlane-daily', ...summary });
   } catch (failure) {

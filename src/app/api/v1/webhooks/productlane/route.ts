@@ -8,7 +8,7 @@ export const maxDuration = 300;
 /**
  * Productlane thread.* and message.* webhooks (ENG-8892). Productlane waits 10 seconds and retries
  * only a few times, so the delivery is verified, stored and acknowledged at once; routing runs after
- * the response. The productlane-first-response cron retries events whose processing failed.
+ * the response. The nightly productlane-daily cron retries events whose processing failed.
  */
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
