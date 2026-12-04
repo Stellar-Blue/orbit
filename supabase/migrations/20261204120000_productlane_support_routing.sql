@@ -1,6 +1,6 @@
 -- ENG-8892: Productlane → Attio support routing.
 --
--- Secrets are NOT stored here: integration_settings is readable by every employee. Store them in
+-- Secrets are NOT stored in integration_settings: like the other integration keys they go in
 -- the vault (service role), before the webhook is pointed at Orbit:
 --   SELECT public.vault_set_secret('productlane:webhook_secret', '<signing secret>');
 --   SELECT public.vault_set_secret('productlane:api_key', '<Productlane API key>');

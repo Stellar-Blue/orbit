@@ -23,7 +23,7 @@ import {
 /**
  * I/O around the support-routing rules: Productlane API, Attio API, Graph mail and Orbit's tables.
  * Secrets live in Supabase Vault; the non-secret settings in `integration_settings` (provider
- * `productlane`), which every employee can read.
+ * `productlane`).
  */
 
 const ATTIO_API = 'https://api.attio.com/v2';

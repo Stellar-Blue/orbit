@@ -6,9 +6,8 @@ import { parseAmountInput } from '@/lib/currency';
 /**
  * DeepSeek document extraction for the payment ledger.
  *
- * The key lives in Supabase Vault, never in `integration_settings` — that table grants SELECT to
- * every authenticated user (`policy_integration_settings_read`), so a key stored there would be
- * readable by all employees through PostgREST.
+ * The key lives in Supabase Vault, never in `integration_settings` — admins read that table from
+ * the browser through PostgREST, so a key stored there would reach every admin session.
  *
  * `deepseek-flash` is the only model with vision (V4-Pro has none), which only matters for scanned
  * documents: digital PDFs are sent as extracted text.

@@ -8,7 +8,7 @@ import { Sparkles, KeyRound, Eye, EyeOff, Trash2, CheckCircle2, AlertTriangle, R
  * DeepSeek API key for reading payroll documents (bank receipt + payslip) into the payment ledger.
  *
  * The key is stored in the Supabase vault and never comes back to the browser: the extraction route
- * reads it server-side. `integration_settings` is readable by every authenticated user, so the key
+ * reads it server-side. `integration_settings` is readable by admins in the browser, so the key
  * deliberately does not live there.
  */
 export function DeepSeekSettings() {
