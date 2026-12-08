@@ -16,6 +16,7 @@ import {
   parseTimeline,
   productlaneLinkToSet,
   readTimeline,
+  STATUS_CHANGE_TIMELINE_TYPE,
   SupportThread,
   ThreadNotStoredError,
   TimelineFacts,
@@ -79,7 +80,8 @@ export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<S
     companyUrlTemplate: values.get('company_url_template') || '',
     agentActorId: values.get('agent_actor_id') || '',
   };
-  const missing = Object.entries(config).filter(([, value]) => !value).map(([name]) => name);
+  // The Agent's actor id is optional: without it every resolution counts as a person's.
+  const missing = Object.entries(config).filter(([name, value]) => !value && name !== 'agentActorId').map(([name]) => name);
   if (missing.length) throw new Error(`Support routing is not configured: missing ${missing.join(', ')}`);
   return config;
 }
@@ -326,6 +328,10 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
   let facts: TimelineFacts | null = null;
   if (event.type === 'thread.status_changed' && current) {
     const timeline = await threadTimeline(config, event.threadId);
+    if (!config.agentActorId) {
+      const actors = [...new Set(timeline.filter(entry => entry.type === STATUS_CHANGE_TIMELINE_TYPE).map(entry => entry.actorId))];
+      console.info('productlane status change actors (for agent_actor_id)', event.threadId, actors.join(', '));
+    }
     facts = readTimeline(timeline, config.agentActorId, current.handed_off_at ?? current.created_at);
   }
 

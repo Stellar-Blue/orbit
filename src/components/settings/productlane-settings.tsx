@@ -41,7 +41,7 @@ const SETTING_FIELDS: Array<{ key: SettingKey; label: string; placeholder: strin
     key: 'agent_actor_id',
     label: 'Productlane Agent actor id',
     placeholder: 'From a test webhook timeline event',
-    hint: 'Tells a resolution by the Agent apart from one by a person.',
+    hint: 'Optional. Tells a resolution by the Agent apart from one by a person; until set, the logs list the actor ids on each status change.',
   },
 ];
 
@@ -170,7 +170,7 @@ export function ProductlaneSettings() {
     );
   }
 
-  const ready = webhookSecretConfigured && apiKeyConfigured && Object.values(settings).every(value => value.trim());
+  const ready = webhookSecretConfigured && apiKeyConfigured && Object.entries(settings).every(([key, value]) => key === 'agent_actor_id' || value.trim());
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
