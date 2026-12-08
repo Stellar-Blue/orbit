@@ -44,10 +44,13 @@ const body = '{"type":"thread.created"}';
 const nowMs = Date.parse('2026-12-04T10:00:00Z');
 const timestamp = String(nowMs / 1000);
 const signature = createHmac('sha256', secret).update(`${timestamp}.${body}`).digest('hex');
-assert(verifyProductlaneSignature(body, timestamp, signature, secret, nowMs) === 'ok', 'A correctly signed, fresh delivery is accepted');
-assert(verifyProductlaneSignature(body, timestamp, signature, 'other', nowMs) === 'bad_signature', 'A delivery signed with another secret is rejected');
-assert(verifyProductlaneSignature(`${body} `, timestamp, signature, secret, nowMs) === 'bad_signature', 'A tampered body is rejected');
-assert(verifyProductlaneSignature(body, timestamp, signature, secret, nowMs + 6 * 60 * 1000) === 'stale', 'A delivery older than 5 minutes is rejected');
+const header = (t, sig) => `t=${t},v1=${sig}`;
+assert(verifyProductlaneSignature(body, header(timestamp, signature), secret, nowMs) === 'ok', 'A correctly signed, fresh delivery is accepted');
+assert(verifyProductlaneSignature(body, `${header(timestamp, 'ab'.repeat(32))},v1=${signature}`, secret, nowMs) === 'ok', 'Any one matching v1 signature is enough');
+assert(verifyProductlaneSignature(body, header(timestamp, signature), 'other', nowMs) === 'bad_signature', 'A delivery signed with another secret is rejected');
+assert(verifyProductlaneSignature(`${body} `, header(timestamp, signature), secret, nowMs) === 'bad_signature', 'A tampered body is rejected');
+assert(verifyProductlaneSignature(body, `v1=${signature}`, secret, nowMs) === 'bad_signature', 'A signature without a timestamp is rejected');
+assert(verifyProductlaneSignature(body, header(timestamp, signature), secret, nowMs + 6 * 60 * 1000) === 'stale', 'A delivery older than 5 minutes is rejected');
 
 // ---------- Thread lifecycle ----------
 const created = '2026-12-04T09:00:00.000Z';

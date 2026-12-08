@@ -22,18 +22,24 @@ const MS_PER_HOUR = 60 * 60 * 1000;
 
 export type SignatureCheck = 'ok' | 'bad_signature' | 'stale';
 
-/** HMAC-SHA256 (hex) of `${timestamp}.${rawBody}` with the webhook secret; `sha256=` prefix allowed. */
+/**
+ * Productlane sends `Productlane-Signature: t=<timestamp>,v1=<hex HMAC-SHA256>`. The signed string is
+ * assumed to be `${t}.${rawBody}` (the docs name the parts, not the string); several v1 values are allowed.
+ */
 export function verifyProductlaneSignature(
   rawBody: string,
-  timestamp: string | null,
-  signature: string | null,
+  signatureHeader: string | null,
   secret: string,
   nowMs: number
 ): SignatureCheck {
-  if (!timestamp || !signature) return 'bad_signature';
+  const parts = (signatureHeader ?? '').split(',').map(part => part.trim().split('='));
+  const timestamp = parts.find(([key]) => key === 't')?.[1];
+  const signatures = parts.filter(([key]) => key === 'v1').map(([, value]) => Buffer.from(value ?? '', 'hex'));
+  if (!timestamp || signatures.length === 0) return 'bad_signature';
   const expected = createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest();
-  const received = Buffer.from(signature.replace(/^sha256=/, ''), 'hex');
-  if (received.length !== expected.length || !timingSafeEqual(received, expected)) return 'bad_signature';
+  if (!signatures.some(received => received.length === expected.length && timingSafeEqual(received, expected))) {
+    return 'bad_signature';
+  }
   // Seconds or milliseconds: both are accepted until a live delivery shows which one Productlane sends.
   const sentMs = Number(timestamp) < 1e12 ? Number(timestamp) * 1000 : Number(timestamp);
   if (!Number.isFinite(sentMs) || Math.abs(nowMs - sentMs) > MAX_DELIVERY_AGE_MS) return 'stale';

@@ -22,7 +22,6 @@ export async function POST(request: NextRequest) {
   }
   const check = verifyProductlaneSignature(
     rawBody,
-    request.headers.get('productlane-timestamp'),
     request.headers.get('productlane-signature'),
     secret,
     Date.now()
