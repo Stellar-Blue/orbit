@@ -1,18 +1,15 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { isNextResponse } from '@/lib/integrations/api-helpers';
+import { requireAdminAttioKey } from '@/lib/integrations/attio';
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const attioKey = await requireAdminAttioKey(request);
+  if (isNextResponse(attioKey)) return attioKey;
   try {
     const body = await request.json();
-    const { token, workspace } = body;
+    const { workspace } = body;
 
-    if (!token || typeof token !== 'string' || token.trim().length < 8) {
-      return NextResponse.json(
-        { success: false, error: 'API Key is empty or too short. Please provide a valid Attio access token.' },
-        { status: 400 }
-      );
-    }
-
-    const cleanToken = token.trim();
+    const cleanToken = attioKey;
 
     // Attempt to query Attio's read-only Objects API using the provided bearer token
     try {

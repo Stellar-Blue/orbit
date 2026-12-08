@@ -3972,14 +3972,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             await supabase.from('attio_links').update({ orbit_tier: label, last_outbound_at: new Date().toISOString() })
               .eq('counterparty_id', cp.id);
           }
-          const apiToken = typeof window !== 'undefined' ? localStorage.getItem('orbit_attio_api_key') || '' : '';
-          if (apiToken) {
-            fetch('/api/v1/attio/sync-tiers', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: apiToken, records: syncRecords, tierCount: config.tiers.length })
-            }).catch(err => console.warn('[tier-sync] Attio push failed:', err));
-          }
+          // The route uses the Attio key stored in the vault and answers 400 when none is saved.
+          fetch('/api/v1/attio/sync-tiers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ records: syncRecords, tierCount: config.tiers.length })
+          }).catch(err => console.warn('[tier-sync] Attio push failed:', err));
         }
       } catch (syncErr) {
         console.warn('[tier-sync] Attio link update failed:', syncErr);

@@ -1,4 +1,6 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { isNextResponse } from '@/lib/integrations/api-helpers';
+import { requireAdminAttioKey } from '@/lib/integrations/attio';
 
 const FALLBACK_ATTIO_ATTRIBUTES = [
   {
@@ -83,14 +85,13 @@ const FALLBACK_ATTIO_ATTRIBUTES = [
   }
 ];
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const attioKey = await requireAdminAttioKey(request);
+  if (isNextResponse(attioKey)) return attioKey;
   try {
-    const body = await request.json();
-    const { token } = body;
+    const cleanToken = attioKey;
 
-    const cleanToken = (token || '').trim();
-
-    if (cleanToken.length >= 8 && cleanToken.startsWith('attio_')) {
+    if (cleanToken.length >= 8) {
       // Attempt to query Attio's live attributes API for companies using the token
       try {
         let response = await fetch('https://api.attio.com/v2/objects/companies/attributes', {

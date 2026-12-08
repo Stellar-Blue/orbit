@@ -275,7 +275,6 @@ export default function CounterpartiesRegistryPage() {
   const handleFetchAttioCompanies = async () => {
     setFetchingAttioSync(true);
     try {
-      const token = typeof window !== 'undefined' ? localStorage.getItem('orbit_attio_api_key') : '';
       const attributeSlug = typeof window !== 'undefined' ? localStorage.getItem('orbit_attio_rel_attribute') || 'relationship_type' : 'relationship_type';
       const rawVals = typeof window !== 'undefined' ? localStorage.getItem('orbit_attio_rel_values') : null;
       const whitelistValues = rawVals ? JSON.parse(rawVals) : ['Client', 'Customer', 'Supplier', 'Partner', 'Vendor'];
@@ -283,7 +282,7 @@ export default function CounterpartiesRegistryPage() {
       const res = await fetch('/api/v1/attio/companies', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, attributeSlug, whitelistValues })
+        body: JSON.stringify({ attributeSlug, whitelistValues })
       });
       const data = await res.json();
       if (!res.ok || data.success === false) {

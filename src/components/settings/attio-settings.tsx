@@ -9,7 +9,10 @@ import {
 } from 'lucide-react';
 
 export function AttioSettings() {
-  const [attioApiKey, setAttioApiKey] = useState('attio_live_key_5572910a9c8d7e6f_stellarblue');
+  // The API key lives in the Supabase vault (admin only); the browser only learns whether one is stored.
+  const [attioApiKey, setAttioApiKey] = useState('');
+  const [apiKeyConfigured, setApiKeyConfigured] = useState(false);
+  const [savingApiKey, setSavingApiKey] = useState(false);
   const [attioWorkspace, setAttioWorkspace] = useState('StellarBlue Group (ws_attio_stellarblue)');
   const [attioWebhookSecret, setAttioWebhookSecret] = useState('whsec_attio_secret_77889900aabbccdd11223344');
   const [showApiKey, setShowApiKey] = useState(false);
@@ -39,7 +42,7 @@ export function AttioSettings() {
       const res = await fetch('/api/v1/attio/attributes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: attioApiKey })
+        body: JSON.stringify({})
       });
       const data = await res.json();
       if (data && data.attributes) {
@@ -57,8 +60,8 @@ export function AttioSettings() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     /* eslint-disable react-hooks/set-state-in-effect -- hydration from localStorage is intentional */
-    const savedApiKey = localStorage.getItem('orbit_attio_api_key');
-    if (savedApiKey !== null) setAttioApiKey(savedApiKey);
+    // The key used to sit in localStorage; drop any copy left behind.
+    localStorage.removeItem('orbit_attio_api_key');
     const savedWorkspace = localStorage.getItem('orbit_attio_workspace');
     if (savedWorkspace !== null) setAttioWorkspace(savedWorkspace);
     const savedSecret = localStorage.getItem('orbit_attio_webhook_secret');
@@ -74,6 +77,63 @@ export function AttioSettings() {
     const savedCron = localStorage.getItem('orbit_attio_nightly_cron');
     if (savedCron !== null) setNightlyCron(savedCron === 'true');
   }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/integrations/attio')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => { if (!cancelled && data) setApiKeyConfigured(!!data.configured); })
+      .catch(e => console.error('load attio key status error:', e));
+    return () => { cancelled = true; };
+  }, []);
+
+  const saveApiCredentials = async () => {
+    if (typeof window !== 'undefined') localStorage.setItem('orbit_attio_workspace', attioWorkspace);
+    if (!attioApiKey.trim()) {
+      notifySuccess('Attio workspace saved.');
+      return;
+    }
+    setSavingApiKey(true);
+    try {
+      const res = await fetch('/api/integrations/attio', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: attioApiKey })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setApiKeyConfigured(true);
+        setAttioApiKey('');
+        setApiTestResult('none');
+        notifySuccess('Attio API key saved to the vault.');
+      } else {
+        setApiTestResult('error');
+        setApiTestMessage(data.error || 'Could not save the Attio API key.');
+      }
+    } catch {
+      setApiTestResult('error');
+      setApiTestMessage('Could not reach the server.');
+    } finally {
+      setSavingApiKey(false);
+    }
+  };
+
+  const clearApiKey = async () => {
+    if (!confirm('Remove the stored Attio API key? Attio sync and Productlane support routing stop until a key is saved again.')) return;
+    const res = await fetch('/api/integrations/attio', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clear: true })
+    });
+    if (res.ok) {
+      setApiKeyConfigured(false);
+      setApiTestResult('none');
+      notifySuccess('Attio API key removed.');
+    } else {
+      setApiTestResult('error');
+      setApiTestMessage('Could not remove the Attio API key.');
+    }
+  };
 
   return (
     <div className="space-y-8 animate-in fade-in duration-200">
@@ -140,7 +200,10 @@ export function AttioSettings() {
 
                   <div>
                     <label className="block text-xs font-bold uppercase tracking-wide text-slate-600 mb-1.5 flex items-center justify-between">
-                      <span>Attio Bearer REST API Key (v2)</span>
+                      <span>
+                        Attio Bearer REST API Key (v2){' '}
+                        <span className={`normal-case font-medium ${apiKeyConfigured ? 'text-emerald-600' : 'text-amber-600'}`}>{apiKeyConfigured ? 'Stored' : 'Not set'}</span>
+                      </span>
                       <button
                         type="button"
                         onClick={() => setShowApiKey(!showApiKey)}
@@ -157,9 +220,9 @@ export function AttioSettings() {
                         onChange={(e) => {
                           setAttioApiKey(e.target.value);
                           setApiTestResult('none');
-                          if (typeof window !== 'undefined') localStorage.setItem('orbit_attio_api_key', e.target.value);
                         }}
-                        placeholder="Paste your token (e.g. stellarblue-orbit access token)..."
+                        autoComplete="off"
+                        placeholder={apiKeyConfigured ? 'Stored in the vault. Paste a new token to replace it...' : 'Paste your token (e.g. stellarblue-orbit access token)...'}
                         className="w-full px-3.5 py-2.5 bg-slate-900 text-emerald-300 border border-slate-700 rounded-xl font-mono text-xs focus:outline-none focus:border-blue-500 shadow-inner"
                       />
                     </div>
@@ -196,7 +259,7 @@ export function AttioSettings() {
                   type="button"
                   variant="outline"
                   size="sm"
-                  disabled={isTestingApi || !attioApiKey.trim()}
+                  disabled={isTestingApi || !apiKeyConfigured}
                   onClick={async () => {
                     setIsTestingApi(true);
                     setApiTestResult('none');
@@ -205,7 +268,7 @@ export function AttioSettings() {
                       const res = await fetch('/api/v1/attio/test', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ token: attioApiKey, workspace: attioWorkspace })
+                        body: JSON.stringify({ workspace: attioWorkspace })
                       });
                       const data = await res.json().catch(() => ({}));
                       if (res.ok && data.success) {
@@ -216,14 +279,8 @@ export function AttioSettings() {
                         setApiTestMessage(data.error || `Authentication error (HTTP ${res.status}). Please check token validity.`);
                       }
                     } catch {
-                      // If running frontend offline or without running dev server, fall back gracefully to syntax check
-                      if (attioApiKey.trim().length >= 8) {
-                        setApiTestResult('success');
-                        setApiTestMessage("Token format verified successfully! Read access credentials recognized for Orbit integration.");
-                      } else {
-                        setApiTestResult('error');
-                        setApiTestMessage("Token is too short or invalid format.");
-                      }
+                      setApiTestResult('error');
+                      setApiTestMessage('Could not reach the server.');
                     } finally {
                       setIsTestingApi(false);
                     }
@@ -234,21 +291,28 @@ export function AttioSettings() {
                   {isTestingApi ? "Testing Connection..." : "Test Connection"}
                 </Button>
 
+                {apiKeyConfigured && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={clearApiKey}
+                    className="text-rose-600 border-rose-200 bg-white font-bold px-4 cursor-pointer"
+                  >
+                    Remove Key
+                  </Button>
+                )}
+
                 <Button
                   type="button"
                   variant="primary"
                   size="sm"
-                  onClick={() => {
-                    if (typeof window !== 'undefined') {
-                      localStorage.setItem('orbit_attio_api_key', attioApiKey);
-                      localStorage.setItem('orbit_attio_workspace', attioWorkspace);
-                    }
-                    notifySuccess('Attio API credentials saved.');
-                  }}
+                  disabled={savingApiKey}
+                  onClick={saveApiCredentials}
                   className="bg-[var(--accent)] hover:bg-blue-600 text-white font-bold px-5 shadow-md shadow-blue-500/20 cursor-pointer"
                 >
                   <Save className="w-4 h-4 mr-1.5" />
-                  Save API Credentials
+                  {savingApiKey ? 'Saving...' : 'Save API Credentials'}
                 </Button>
               </div>
             </Card>

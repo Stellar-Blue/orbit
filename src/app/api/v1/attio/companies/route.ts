@@ -1,4 +1,6 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { isNextResponse } from '@/lib/integrations/api-helpers';
+import { requireAdminAttioKey } from '@/lib/integrations/attio';
 
 const PAGE_LIMIT = 200;
 const MAX_PAGES = 5; // up to 1,000 companies per sync
@@ -108,21 +110,16 @@ async function queryAttioCompanies(token: string, objectSlug: string, offset: nu
   return { ok: true, status: 200, records };
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const attioKey = await requireAdminAttioKey(request);
+  if (isNextResponse(attioKey)) return attioKey;
   try {
     const body = await request.json();
-    const { token, attributeSlug, whitelistValues } = body;
+    const { attributeSlug, whitelistValues } = body;
 
-    const cleanToken = (token || '').trim();
+    const cleanToken = attioKey;
     const targetSlug = attributeSlug || 'relationship_type';
     const targetWhitelist: string[] = Array.isArray(whitelistValues) ? whitelistValues : [];
-
-    if (!cleanToken || cleanToken.length < 8) {
-      return NextResponse.json(
-        { success: false, error: 'No Attio API Key configured. Please save your valid Attio Access Token in Orbit Settings.' },
-        { status: 400 }
-      );
-    }
 
     // Paginate through the workspace's companies (200 per page, up to 1,000)
     const allRecords: RawAttioRecord[] = [];

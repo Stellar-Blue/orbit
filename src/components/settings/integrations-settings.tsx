@@ -8,6 +8,7 @@ import { IntegrationSettings } from '@/lib/integrations/types';
 import { formatDate, formatDateTime } from '@/lib/date';
 import { AttioSettings } from '@/components/settings/attio-settings';
 import { DeepSeekSettings } from '@/components/settings/deepseek-settings';
+import { ProductlaneSettings } from '@/components/settings/productlane-settings';
 
 interface OutlookSettings {
   enabled: boolean;
@@ -26,7 +27,7 @@ const DEFAULT_OUTLOOK: OutlookSettings = {
 };
 
 export function IntegrationsSettings() {
-  type IntegrationTab = 'slack' | 'outlook' | 'attio' | 'mydata' | 'mcp' | 'ai';
+  type IntegrationTab = 'slack' | 'outlook' | 'attio' | 'productlane' | 'mydata' | 'mcp' | 'ai';
 
   // The Microsoft consent callback redirects to /settings?msalAdmin=… . Read it once
   // here (before other state) so the Outlook tab opens on the outcome. This panel only
@@ -523,7 +524,7 @@ export function IntegrationsSettings() {
       )}
       {/* Sub-tab Navigation */}
       <div className="flex items-center space-x-2 border-b border-slate-200 pb-3 overflow-x-auto">
-        {(['slack', 'outlook', 'attio', 'mydata', 'mcp', 'ai'] as IntegrationTab[]).map(tab => (
+        {(['slack', 'outlook', 'attio', 'productlane', 'mydata', 'mcp', 'ai'] as IntegrationTab[]).map(tab => (
           <button
             key={tab}
             onClick={() => setActiveTab(tab)}
@@ -536,6 +537,7 @@ export function IntegrationsSettings() {
             {tab === 'slack' && 'Slack'}
             {tab === 'outlook' && 'Outlook'}
             {tab === 'attio' && 'Attio CRM'}
+            {tab === 'productlane' && 'Productlane'}
             {tab === 'mydata' && 'AADE myDATA'}
             {tab === 'mcp' && 'Orbit MCP Server'}
             {tab === 'ai' && 'AI Extraction'}
@@ -923,6 +925,9 @@ export function IntegrationsSettings() {
           <AttioSettings />
         </div>
       )}
+
+      {/* Productlane support routing */}
+      {activeTab === 'productlane' && <ProductlaneSettings />}
 
       {/* DeepSeek document extraction */}
       {activeTab === 'ai' && <DeepSeekSettings />}

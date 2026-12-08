@@ -1,4 +1,6 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { isNextResponse } from '@/lib/integrations/api-helpers';
+import { requireAdminAttioKey } from '@/lib/integrations/attio';
 
 // Syncs counterparty tiers to the linked Attio company records as a single-select
 // attribute (orbit_tier). Idempotent: creates the attribute + options if missing,
@@ -89,18 +91,17 @@ async function ensureOptions(token: string, attributeId: string, labels: string[
   return {};
 }
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
+  const attioKey = await requireAdminAttioKey(request);
+  if (isNextResponse(attioKey)) return attioKey;
   try {
     const body = await request.json();
-    const { token, records, tierCount } = body;
+    const { records, tierCount } = body;
 
-    const cleanToken = (token || '').trim();
+    const cleanToken = attioKey;
     const recordsList: Array<{ record_id: string; tier_label: string }> = Array.isArray(records) ? records : [];
     const n = Math.max(2, Math.min(10, Number(tierCount) || 4));
 
-    if (!cleanToken || cleanToken.length < 8) {
-      return NextResponse.json({ success: false, error: 'No Attio API Key configured.' }, { status: 400 });
-    }
     if (recordsList.length === 0) {
       return NextResponse.json({ success: true, synced: 0, warning: 'No linked records to sync.' });
     }

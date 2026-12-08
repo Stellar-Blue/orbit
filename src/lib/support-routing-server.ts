@@ -1,6 +1,7 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getVaultSecret } from '@/lib/integrations/server';
 import { graphSendMail } from '@/lib/integrations/outlook';
+import { getAttioKey } from '@/lib/integrations/attio';
 import {
   applyProductlaneEvent,
   buildNotificationMessage,
@@ -35,8 +36,9 @@ export const MAX_EVENT_ATTEMPTS = 5;
 const STALE_CLAIM_MS = 10 * 60 * 1000;
 
 export const WEBHOOK_SECRET_NAME = 'productlane:webhook_secret';
-const PRODUCTLANE_KEY_NAME = 'productlane:api_key';
-const ATTIO_KEY_NAME = 'attio:api_key';
+export const PRODUCTLANE_KEY_NAME = 'productlane:api_key';
+/** The non-secret settings rows under provider `productlane`, edited in Settings > Integrations. */
+export const PRODUCTLANE_SETTING_KEYS = ['support_mailbox', 'thread_url_template', 'company_url_template', 'agent_actor_id'] as const;
 
 const ACCOUNT_MANAGER_SLUGS = ['account_manager', 'second_account_manager'];
 
@@ -63,7 +65,7 @@ export interface SupportRoutingConfig {
 
 export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<SupportRoutingConfig> {
   const [attioKey, productlaneKey, settings] = await Promise.all([
-    getVaultSecret(admin, ATTIO_KEY_NAME),
+    getAttioKey(admin),
     getVaultSecret(admin, PRODUCTLANE_KEY_NAME),
     admin.from('integration_settings').select('key,value').eq('provider', 'productlane'),
   ]);
