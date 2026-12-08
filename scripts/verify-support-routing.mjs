@@ -13,6 +13,9 @@ import {
   buildNotificationMessage,
   companySupportStats,
   firstManagerReplyAt,
+  messageAuthor,
+  needsTimeline,
+  parseTimeline,
   productlaneLinkToSet,
   readTimeline,
   ThreadNotStoredError,
@@ -62,19 +65,23 @@ const newThread = (origin) => ({
   channel: origin,
   subject: 'Prices missing',
 });
-const noFacts = { resolvedByAgent: false, handedOff: false };
+const noFacts = { resolvedByAgent: false, handedOff: false, handoffAt: null };
 
-const widget = applyProductlaneEvent(newThread('widget'), null, 'co-1', [], null);
-assert(widget.notify === null && widget.thread.handed_off_at === null, 'A new widget thread waits for the Agent: no email, no first-response tracking');
+const widget = applyProductlaneEvent(newThread('live_chat'), null, 'co-1', [], null);
+assert(widget.notify === null && widget.thread.handed_off_at === null, 'A new live chat thread waits for the Agent: no email, no first-response tracking');
 const email = applyProductlaneEvent(newThread('email'), null, 'co-1', [], null);
 assert(email.notify === 'action_needed' && email.thread.handed_off_at === created, 'A new email thread needs a person at once');
 
 const agentReplied = applyProductlaneEvent({ type: 'message.sent', threadId: 'th-1', occurredAt: created, authorType: 'ai' }, widget.thread, null, [], null).thread;
 const handoff = applyProductlaneEvent(
   { type: 'thread.status_changed', threadId: 'th-1', occurredAt: '2026-12-04T09:10:00.000Z', status: 'open' },
-  agentReplied, null, [], { resolvedByAgent: false, handedOff: true }
+  agentReplied, null, [], { resolvedByAgent: false, handedOff: true, handoffAt: '2026-12-04T09:09:58.000Z' }
 );
-assert(handoff.notify === 'action_needed' && handoff.thread.handed_off_at === '2026-12-04T09:10:00.000Z', 'An Agent handoff sends Action needed and starts first-response tracking');
+assert(handoff.notify === 'action_needed' && handoff.thread.handed_off_at === '2026-12-04T09:09:58.000Z', 'An Agent handoff sends Action needed and starts first-response tracking at the handoff');
+assert(
+  applyProductlaneEvent({ type: 'thread.updated', threadId: 'th-1', occurredAt: '2026-12-04T09:10:00.000Z', status: 'open' }, agentReplied, null, [], { resolvedByAgent: false, handedOff: true, handoffAt: '2026-12-04T09:09:58.000Z' }).notify === 'action_needed',
+  'A handoff seen on thread.updated also sends Action needed'
+);
 assert(
   companySupportStats([handoff.thread], nowMs).awaiting_first_response === true,
   'A handoff turns on Awaiting first response'
@@ -83,7 +90,7 @@ const noHandoff = applyProductlaneEvent(
   { type: 'thread.status_changed', threadId: 'th-1', occurredAt: '2026-12-04T09:10:00.000Z', status: 'open' },
   agentReplied, null, [], noFacts
 );
-assert(noHandoff.notify === null, 'A widget thread moving to open without a handoff entry sends nothing');
+assert(noHandoff.notify === null, 'A live chat thread moving to open without a handoff entry sends nothing');
 
 const resolved = applyProductlaneEvent(
   { type: 'thread.status_changed', threadId: 'th-1', occurredAt: '2026-12-04T09:20:00.000Z', status: 'done' },
@@ -109,7 +116,7 @@ const reopened = applyProductlaneEvent(
   { type: 'thread.status_changed', threadId: 'th-1', occurredAt: '2026-12-04T09:30:00.000Z', status: 'open' },
   resolved.thread, null, [], noFacts
 );
-assert(reopened.notify === null && companySupportStats([reopened.thread], nowMs).open_tickets === 1, 'A reopened widget thread adds one to Open tickets and waits for the Agent');
+assert(reopened.notify === null && companySupportStats([reopened.thread], nowMs).open_tickets === 1, 'A reopened live chat thread adds one to Open tickets and waits for the Agent');
 
 let outOfOrder = false;
 try {
@@ -122,7 +129,7 @@ assert(outOfOrder, 'An event that arrives before its thread.created is kept for 
 // ---------- First response from the message webhook ----------
 const accountManagers = ['am1@stellarblue.example', 'am2@stellarblue.example'];
 const message = (authorEmail, authorType, occurredAt) => ({ type: 'message.sent', threadId: 'th-1', occurredAt, authorEmail, authorType });
-const managerReply = applyProductlaneEvent(message('am2@stellarblue.example', 'user', '2026-12-04T09:40:00.000Z'), handoff.thread, null, accountManagers, null);
+const managerReply = applyProductlaneEvent(message('am2@stellarblue.example', 'person', '2026-12-04T09:40:00.000Z'), handoff.thread, null, accountManagers, null);
 assert(
   managerReply.thread.first_response_at === '2026-12-04T09:40:00.000Z' && !companySupportStats([managerReply.thread], nowMs).awaiting_first_response,
   'An account manager reply in the thread is the first response and clears the flag'
@@ -132,22 +139,47 @@ assert(
   'An Agent reply does not count as a first response'
 );
 assert(
-  applyProductlaneEvent(message('client@acme.example', 'user', '2026-12-04T09:40:00.000Z'), handoff.thread, null, accountManagers, null).thread.first_response_at === null
-    && applyProductlaneEvent(message('engineer@stellarblue.example', 'user', '2026-12-04T09:40:00.000Z'), handoff.thread, null, accountManagers, null).thread.first_response_at === null,
+  applyProductlaneEvent(message('client@acme.example', 'contact', '2026-12-04T09:40:00.000Z'), handoff.thread, null, accountManagers, null).thread.first_response_at === null
+    && applyProductlaneEvent(message('engineer@stellarblue.example', 'person', '2026-12-04T09:40:00.000Z'), handoff.thread, null, accountManagers, null).thread.first_response_at === null,
   'A client message or a reply by someone other than the account managers does not count'
 );
 assert(
-  applyProductlaneEvent(message('am1@stellarblue.example', 'user', '2026-12-04T09:05:00.000Z'), handoff.thread, null, accountManagers, null).thread.first_response_at === null,
+  applyProductlaneEvent(message('am1@stellarblue.example', 'person', '2026-12-04T09:05:00.000Z'), handoff.thread, null, accountManagers, null).thread.first_response_at === null,
   'A manager message from before the handoff does not count'
 );
 
-// ---------- Timeline ----------
-const timeline = [
-  { type: 'status_changed', actorId: 'agent-1', createdAt: '2026-12-04T09:19:00.000Z' },
-  { type: 'handoff', actorId: 'agent-1', createdAt: '2026-12-04T09:05:00.000Z' },
-];
-assert(readTimeline(timeline, 'agent-1', created).resolvedByAgent, 'The latest status change by the Agent actor means the Agent resolved it');
-assert(!readTimeline(timeline, 'agent-1', '2026-12-04T09:06:00.000Z').handedOff, 'A handoff older than the last one handled is not a new handoff');
+// ---------- Message authors ----------
+const team = [{ id: 'u-1', email: 'AM1@stellarblue.example', name: 'Anna Manager' }];
+assert(
+  messageAuthor({ type: 'email', direction: 'outbound', user_id: 'u-1', from: { email: 'support@stellarblue.example' } }, team).email === 'am1@stellarblue.example',
+  'An email sent by a teammate in Productlane is that teammate\'s reply'
+);
+assert(messageAuthor({ type: 'live_chat', role: 'ai', content: 'Hi' }, team).type === 'ai', 'A live chat message with role ai is the Agent');
+const ccReply = messageAuthor({ type: 'email', direction: 'inbound', from: { email: 'AM2@stellarblue.example', name: 'AM 2' } }, team);
+assert(
+  applyProductlaneEvent({ ...message(ccReply.email, ccReply.type, '2026-12-04T09:40:00.000Z') }, handoff.thread, null, accountManagers, null).thread.first_response_at !== null,
+  'An account manager\'s own email reaching the thread through CC is a first response'
+);
+
+// ---------- Activities ----------
+const activities = parseTimeline({
+  data: [
+    { event_type: 'thread_marked_done', actor_id: null, payload: { source: 'ai_agent' }, created_at: '2026-12-04T09:19:00.000Z' },
+    { event_type: 'ai_handoff', actor_id: null, payload: { reason: 'agent_decision' }, created_at: '2026-12-04T09:05:00.000Z' },
+  ],
+});
+assert(readTimeline(activities, created).resolvedByAgent, 'A thread marked done by the Agent counts as resolved by the Agent');
+assert(
+  !readTimeline([{ ...activities[0], actorId: 'member-1', source: null }], created).resolvedByAgent,
+  'A thread a teammate marks done does not count for the Agent'
+);
+assert(readTimeline(activities, created).handoffAt === '2026-12-04T09:05:00.000Z', 'A handoff after the last one handled is a new handoff');
+assert(!readTimeline(activities, '2026-12-04T09:05:00.000Z').handedOff, 'The handoff already handled is not a new handoff');
+assert(
+  needsTimeline({ type: 'thread.updated', threadId: 'th-1', occurredAt: created, status: 'open' }, widget.thread)
+    && !needsTimeline({ type: 'thread.updated', threadId: 'th-1', occurredAt: created, status: 'open' }, email.thread),
+  'Only an open thread on a chat channel the Agent answers is checked for a handoff'
+);
 
 // ---------- Notification ----------
 const notification = buildNotificationMessage({

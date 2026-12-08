@@ -6,16 +6,15 @@ import { LifeBuoy, KeyRound, Eye, EyeOff, Trash2, CheckCircle2, AlertTriangle, R
 
 /**
  * Productlane support routing (ENG-8892): the webhook signing secret and API key go to the Supabase
- * vault and never come back to the browser; the mailbox, link templates and Agent id are plain settings.
+ * vault and never come back to the browser; the mailbox and link templates are plain settings.
  */
 
-type SettingKey = 'support_mailbox' | 'thread_url_template' | 'company_url_template' | 'agent_actor_id';
+type SettingKey = 'support_mailbox' | 'thread_url_template' | 'company_url_template';
 
 const EMPTY_SETTINGS: Record<SettingKey, string> = {
   support_mailbox: '',
   thread_url_template: '',
   company_url_template: '',
-  agent_actor_id: '',
 };
 
 const SETTING_FIELDS: Array<{ key: SettingKey; label: string; placeholder: string; hint: string }> = [
@@ -36,12 +35,6 @@ const SETTING_FIELDS: Array<{ key: SettingKey; label: string; placeholder: strin
     label: 'Company view link',
     placeholder: 'https://productlane.com/.../companies/{companyId}',
     hint: 'Written to the Productlane link attribute in Attio. {companyId} is replaced.',
-  },
-  {
-    key: 'agent_actor_id',
-    label: 'Productlane Agent actor id',
-    placeholder: 'From a test webhook timeline event',
-    hint: 'Optional. Tells a resolution by the Agent apart from one by a person; until set, the logs list the actor ids on each status change.',
   },
 ];
 
@@ -170,7 +163,7 @@ export function ProductlaneSettings() {
     );
   }
 
-  const ready = webhookSecretConfigured && apiKeyConfigured && Object.entries(settings).every(([key, value]) => key === 'agent_actor_id' || value.trim());
+  const ready = webhookSecretConfigured && apiKeyConfigured && Object.values(settings).every(value => value.trim());
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">

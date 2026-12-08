@@ -15,11 +15,15 @@ import {
   parseProductlaneEvent,
   parseTimeline,
   productlaneLinkToSet,
+  messageAuthor,
+  messageText,
+  needsMessageAuthor,
+  needsTimeline,
   readTimeline,
-  STATUS_CHANGE_TIMELINE_TYPE,
   SupportThread,
   ThreadNotStoredError,
   TimelineFacts,
+  WorkspaceMember,
 } from '@/lib/support-routing';
 
 /**
@@ -39,7 +43,7 @@ const STALE_CLAIM_MS = 10 * 60 * 1000;
 export const WEBHOOK_SECRET_NAME = 'productlane:webhook_secret';
 export const PRODUCTLANE_KEY_NAME = 'productlane:api_key';
 /** The non-secret settings rows under provider `productlane`, edited in Settings > Integrations. */
-export const PRODUCTLANE_SETTING_KEYS = ['support_mailbox', 'thread_url_template', 'company_url_template', 'agent_actor_id'] as const;
+export const PRODUCTLANE_SETTING_KEYS = ['support_mailbox', 'thread_url_template', 'company_url_template'] as const;
 
 const ACCOUNT_MANAGER_SLUGS = ['account_manager', 'second_account_manager'];
 
@@ -61,7 +65,6 @@ export interface SupportRoutingConfig {
   supportMailbox: string;
   threadUrlTemplate: string;
   companyUrlTemplate: string;
-  agentActorId: string;
 }
 
 export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<SupportRoutingConfig> {
@@ -78,10 +81,8 @@ export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<S
     supportMailbox: values.get('support_mailbox') || '',
     threadUrlTemplate: values.get('thread_url_template') || '',
     companyUrlTemplate: values.get('company_url_template') || '',
-    agentActorId: values.get('agent_actor_id') || '',
   };
-  // The Agent's actor id is optional: without it every resolution counts as a person's.
-  const missing = Object.entries(config).filter(([name, value]) => !value && name !== 'agentActorId').map(([name]) => name);
+  const missing = Object.entries(config).filter(([, value]) => !value).map(([name]) => name);
   if (missing.length) throw new Error(`Support routing is not configured: missing ${missing.join(', ')}`);
   return config;
 }
@@ -220,14 +221,30 @@ export async function syncCompany(admin: SupabaseClient, config: SupportRoutingC
 
 // ---------- Productlane ----------
 
-async function threadTimeline(config: SupportRoutingConfig, threadId: string) {
-  const response = await fetch(`${PRODUCTLANE_API}/threads/${encodeURIComponent(threadId)}/timeline`, {
+async function productlane(config: SupportRoutingConfig, path: string): Promise<Record<string, unknown>> {
+  const response = await fetch(`${PRODUCTLANE_API}${path}`, {
     headers: { Authorization: `Bearer ${config.productlaneKey}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`Productlane timeline of thread ${threadId} failed with HTTP ${response.status}`);
-  const body = await response.json();
+  if (!response.ok) throw new Error(`Productlane GET ${path} failed with HTTP ${response.status}`);
+  return response.json();
+}
+
+// shortcut: one page each (100 activities, 100 messages); enough for a support thread, page through if threads grow longer.
+async function threadTimeline(config: SupportRoutingConfig, threadId: string) {
+  const body = await productlane(config, `/threads/${encodeURIComponent(threadId)}/activities?limit=100`);
   return parseTimeline(body);
+}
+
+async function threadMessages(config: SupportRoutingConfig, threadId: string): Promise<unknown[]> {
+  const body = await productlane(config, `/threads/${encodeURIComponent(threadId)}/messages?limit=100`);
+  return Array.isArray(body.data) ? body.data : [];
+}
+
+async function productlaneMembers(config: SupportRoutingConfig): Promise<WorkspaceMember[]> {
+  const body = await productlane(config, '/members?limit=100');
+  const members = (Array.isArray(body.data) ? body.data : []) as Array<{ id: string; email?: string; name?: string }>;
+  return members.map(member => ({ id: member.id, email: member.email || '', name: member.name || '' }));
 }
 
 // ---------- Events ----------
@@ -270,32 +287,22 @@ async function finishEvent(admin: SupabaseClient, eventId: string, status: 'proc
   if (error) console.error('productlane event result not saved', eventId, error.message);
 }
 
-async function conversationOf(admin: SupabaseClient, threadId: string): Promise<ConversationMessage[]> {
-  const { data, error } = await admin
-    .from('productlane_events')
-    .select('payload, received_at')
-    .eq('thread_id', threadId)
-    .like('event_type', 'message.%')
-    .order('received_at');
-  if (error) throw new Error(`Could not read the conversation of thread ${threadId}: ${error.message}`);
-  return (data || [])
-    .map(row => parseProductlaneEvent(row.payload, row.received_at as string))
-    .filter(event => !!event?.text)
-    .map(event => ({
-      author: event!.authorType === 'ai' ? 'Productlane Agent' : event!.authorName || 'Client',
-      text: event!.text!,
-      at: event!.occurredAt,
-    }));
+async function conversationOf(config: SupportRoutingConfig, threadId: string, members: WorkspaceMember[]): Promise<ConversationMessage[]> {
+  const messages = await threadMessages(config, threadId);
+  return messages
+    .map(message => ({ author: messageAuthor(message, members), text: messageText(message), at: String((message as { created_at?: string }).created_at ?? '') }))
+    .filter(message => message.author.type !== 'system' && message.text)
+    .map(message => ({ author: message.author.name, text: message.text, at: message.at }));
 }
 
 async function notifyAccountManagers(
-  admin: SupabaseClient,
   config: SupportRoutingConfig,
+  members: WorkspaceMember[],
   kind: NotificationKind,
   thread: SupportThread,
   client: ClientAccount
 ): Promise<void> {
-  const conversation = await conversationOf(admin, thread.thread_id);
+  const conversation = await conversationOf(config, thread.thread_id, members);
   const message = buildNotificationMessage({
     kind,
     thread,
@@ -316,7 +323,12 @@ async function mapClient(config: SupportRoutingConfig, contactEmail: string | un
   return findCompanyIdByDomain(config, domain);
 }
 
-async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig, stored: StoredEvent, members: () => Promise<Map<string, string>>): Promise<string> {
+interface MemberLookups {
+  attio: () => Promise<Map<string, string>>;
+  productlane: () => Promise<WorkspaceMember[]>;
+}
+
+async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig, stored: StoredEvent, members: MemberLookups): Promise<string> {
   const event = parseProductlaneEvent(stored.payload, stored.received_at);
   if (!event) return 'skipped: no thread id in payload';
 
@@ -326,18 +338,21 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
 
   const attioCompanyId = event.type === 'thread.created' && !current ? await mapClient(config, event.contactEmail) : null;
   let facts: TimelineFacts | null = null;
-  if (event.type === 'thread.status_changed' && current) {
+  if (needsTimeline(event, current)) {
     const timeline = await threadTimeline(config, event.threadId);
-    if (!config.agentActorId) {
-      const actors = [...new Set(timeline.filter(entry => entry.type === STATUS_CHANGE_TIMELINE_TYPE).map(entry => entry.actorId))];
-      console.info('productlane status change actors (for agent_actor_id)', event.threadId, actors.join(', '));
-    }
-    facts = readTimeline(timeline, config.agentActorId, current.handed_off_at ?? current.created_at);
+    facts = readTimeline(timeline, current!.handed_off_at ?? current!.created_at);
+  }
+  if (needsMessageAuthor(event, current)) {
+    const message = (await threadMessages(config, event.threadId)).find(item => (item as { id?: string }).id === event.messageId);
+    if (!message) throw new Error(`Message ${event.messageId} not found on thread ${event.threadId}`);
+    const author = messageAuthor(message, await members.productlane());
+    event.authorType = author.type;
+    event.authorEmail = author.email;
   }
 
   const companyId = current ? current.attio_company_id : attioCompanyId;
   let client: ClientAccount | null = null;
-  if (companyId) client = await getClientAccount(config, companyId, await members());
+  if (companyId) client = await getClientAccount(config, companyId, await members.attio());
 
   const outcome = applyProductlaneEvent(event, current, attioCompanyId, client?.managerEmails ?? [], facts);
   if (outcome.skipped) return `skipped: ${outcome.skipped}`;
@@ -345,7 +360,7 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
   const mapped = !!client && client.managerEmails.length > 0;
   if (outcome.notify && mapped) {
     // Sent before the state is saved: a failure leaves the event for a retry instead of losing the email.
-    await notifyAccountManagers(admin, config, outcome.notify, outcome.thread, client!);
+    await notifyAccountManagers(config, await members.productlane(), outcome.notify, outcome.thread, client!);
   }
 
   const { error: saveError } = await admin.from('productlane_threads').upsert(outcome.thread, { onConflict: 'thread_id' });
@@ -389,10 +404,11 @@ export async function processThreadEvents(admin: SupabaseClient, threadIds: stri
   if (!threadIds.length) return summary;
 
   const config = await loadSupportRoutingConfig(admin);
-  let memberCache: Map<string, string> | null = null;
-  const members = async () => {
-    memberCache ??= await workspaceMemberEmails(config);
-    return memberCache;
+  let attioMembers: Map<string, string> | null = null;
+  let productlaneTeam: WorkspaceMember[] | null = null;
+  const members: MemberLookups = {
+    attio: async () => (attioMembers ??= await workspaceMemberEmails(config)),
+    productlane: async () => (productlaneTeam ??= await productlaneMembers(config)),
   };
 
   const { data, error } = await admin

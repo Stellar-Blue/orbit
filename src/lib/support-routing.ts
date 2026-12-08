@@ -4,28 +4,30 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
  * Productlane → Attio support routing (ENG-8892): the rules, free of I/O so the verify script runs them.
  * `support-routing-server.ts` does the Productlane, Attio, Graph and database calls around them.
  *
- * Productlane's payload and timeline shapes below follow the integration plan and are not yet
- * confirmed against a live delivery (the plan's open question). Every field read from Productlane
- * goes through `parseProductlaneEvent` and `readTimeline`, so a correction stays in those two places.
+ * Productlane shapes follow its v2 API (https://productlane.com/api/v2/openapi.json) and live data:
+ * webhooks carry the thread snapshot or only the message id, so the Agent's resolutions and handoffs
+ * come from the thread's activities and a message's author from the thread's messages.
  */
 
 /** Deliveries older than this are rejected, so a captured request cannot be replayed later. */
 export const MAX_DELIVERY_AGE_MS = 5 * 60 * 1000;
-/** Channels the Productlane Agent answers first. A new thread anywhere else needs a person at once. */
-export const AGENT_CHANNELS = ['widget'];
-/** Timeline entry Productlane writes when the Agent hands a thread to the team. */
-export const HANDOFF_TIMELINE_TYPE = 'handoff';
-export const STATUS_CHANGE_TIMELINE_TYPE = 'status_changed';
+/** Thread origins the Productlane Agent answers first. A new thread anywhere else needs a person at once. */
+export const AGENT_CHANNELS = ['live_chat', 'ai_chat'];
+/** Activity Productlane writes when the Agent hands a thread to the team, or the client asks for a person. */
+export const HANDOFF_ACTIVITY = 'ai_handoff';
+export const MARKED_DONE_ACTIVITY = 'thread_marked_done';
+/** `payload.source` of a thread_marked_done the Agent did; a person's has their actor_id instead. */
+const AGENT_SOURCE = 'ai_agent';
 const AGENT_AUTHOR_TYPE = 'ai';
+/** Thread events that carry the thread snapshot, status included. */
+const THREAD_STATE_EVENTS = ['thread.status_changed', 'thread.updated'];
+const MAX_MESSAGE_CHARS = 2000;
 const STATS_WINDOW_DAYS = 90;
 const MS_PER_HOUR = 60 * 60 * 1000;
 
 export type SignatureCheck = 'ok' | 'bad_signature' | 'stale';
 
-/**
- * Productlane sends `Productlane-Signature: t=<timestamp>,v1=<hex HMAC-SHA256>`. The signed string is
- * assumed to be `${t}.${rawBody}` (the docs name the parts, not the string); several v1 values are allowed.
- */
+/** Productlane sends `Productlane-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of `${t}.${rawBody}`>`. */
 export function verifyProductlaneSignature(
   rawBody: string,
   signatureHeader: string | null,
@@ -40,8 +42,7 @@ export function verifyProductlaneSignature(
   if (!signatures.some(received => received.length === expected.length && timingSafeEqual(received, expected))) {
     return 'bad_signature';
   }
-  // Seconds or milliseconds: both are accepted until a live delivery shows which one Productlane sends.
-  const sentMs = Number(timestamp) < 1e12 ? Number(timestamp) * 1000 : Number(timestamp);
+  const sentMs = Number(timestamp) * 1000;
   if (!Number.isFinite(sentMs) || Math.abs(nowMs - sentMs) > MAX_DELIVERY_AGE_MS) return 'stale';
   return 'ok';
 }
@@ -50,7 +51,8 @@ export interface ProductlaneEvent {
   type: string;
   threadId: string;
   occurredAt: string;
-  /** thread.created */
+  /** thread.* */
+  createdAt?: string;
   contactEmail?: string;
   productlaneCompanyId?: string;
   channel?: string;
@@ -59,11 +61,10 @@ export interface ProductlaneEvent {
   status?: string;
   /** thread.assigned */
   assigneeEmail?: string;
-  /** message.* */
-  authorType?: string;
+  /** message.*: the webhook carries only the id; the author is looked up with `messageAuthor`. */
+  messageId?: string;
+  authorType?: MessageAuthor['type'];
   authorEmail?: string;
-  authorName?: string;
-  text?: string;
 }
 
 type Json = Record<string, unknown>;
@@ -90,38 +91,83 @@ export function parseProductlaneEvent(body: unknown, receivedAt: string): Produc
   const contact = asObject(data.contact);
   const company = asObject(data.company);
   const assignee = asObject(data.assignee);
-  const author = asObject(data.author);
   return {
     type,
     threadId,
-    occurredAt: asString(data.updated_at) || asString(data.created_at) || receivedAt,
+    occurredAt: asString(data.updated_at) || asString(data.created_at) || asString(root.created_at) || receivedAt,
+    createdAt: asString(data.created_at),
     contactEmail: asString(contact.email)?.toLowerCase(),
     productlaneCompanyId: asString(company.id),
     channel: asString(data.origin),
     subject: asString(data.title),
     status: asString(data.status),
     assigneeEmail: asString(assignee.email)?.toLowerCase(),
-    authorType: asString(data.author_type) || asString(author.type),
-    authorEmail: asString(author.email)?.toLowerCase(),
-    authorName: asString(author.name) || asString(author.email),
-    text: asString(data.text),
+    messageId: isMessage ? asString(data.message_id) : undefined,
   };
+}
+
+export interface WorkspaceMember {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface MessageAuthor {
+  type: 'ai' | 'person' | 'contact' | 'system';
+  /** A teammate's or contact's address, when Productlane gives one. */
+  email?: string;
+  name: string;
+}
+
+/**
+ * Who wrote one item of `GET /threads/{id}/messages`. Email from Outlook with the support address on CC
+ * arrives with the account manager in `from`; replies sent in Productlane carry the teammate's user_id.
+ */
+export function messageAuthor(message: unknown, members: WorkspaceMember[]): MessageAuthor {
+  const item = asObject(message);
+  const member = members.find(candidate => candidate.id === asString(item.user_id));
+  if (item.type === 'live_chat') {
+    if (item.role === 'ai') return { type: 'ai', name: 'Productlane Agent' };
+    if (item.role === 'system') return { type: 'system', name: 'Productlane' };
+    if (item.role === 'agent') {
+      const name = asString(item.from_name) || 'Teammate';
+      const byName = members.find(candidate => candidate.name.toLowerCase() === name.toLowerCase());
+      return { type: 'person', email: byName?.email.toLowerCase(), name };
+    }
+    return { type: 'contact', email: asString(item.from_email)?.toLowerCase(), name: asString(item.from_name) || 'Client' };
+  }
+  if (item.author_type === 'ai' || item.author_type === 'auto_reply') return { type: 'ai', name: 'Productlane Agent' };
+  if (member) return { type: 'person', email: member.email.toLowerCase(), name: member.name || member.email };
+  const from = asObject(item.from);
+  const fromEmail = asString(from.email)?.toLowerCase();
+  if (item.direction === 'outbound') return { type: 'ai', name: 'Productlane Agent' };
+  return { type: 'contact', email: fromEmail, name: asString(from.name) || fromEmail || asString(item.actor_name) || 'Client' };
+}
+
+/** The readable text of one message, for the notification email. */
+export function messageText(message: unknown): string {
+  const item = asObject(message);
+  const text = asString(item.text) || asString(item.content) || '';
+  return text.length > MAX_MESSAGE_CHARS ? `${text.slice(0, MAX_MESSAGE_CHARS)}…` : text;
 }
 
 export interface TimelineEntry {
   type: string;
   actorId: string | null;
+  source: string | null;
   createdAt: string;
 }
 
+/** One page of `GET /threads/{id}/activities`. */
 export function parseTimeline(body: unknown): TimelineEntry[] {
   const items = asObject(body).data;
   if (!Array.isArray(items)) return [];
   return items.map(item => {
     const entry = asObject(item);
     return {
-      type: asString(entry.type) || '',
+      type: asString(entry.event_type) || '',
       actorId: asString(entry.actor_id) || null,
+      source: asString(asObject(entry.payload).source) || null,
       createdAt: asString(entry.created_at) || '',
     };
   });
@@ -129,17 +175,20 @@ export function parseTimeline(body: unknown): TimelineEntry[] {
 
 export interface TimelineFacts {
   resolvedByAgent: boolean;
-  /** A handoff entry newer than `since`: the Agent handed the thread over, or the client asked for a person. */
+  /** A handoff newer than `since`: the Agent handed the thread over, or the client asked for a person. */
   handedOff: boolean;
+  /** When that handoff happened; stored as handed_off_at so the next check skips it. */
+  handoffAt: string | null;
 }
 
-export function readTimeline(entries: TimelineEntry[], agentActorId: string, since: string): TimelineFacts {
+export function readTimeline(entries: TimelineEntry[], since: string): TimelineFacts {
   const ordered = [...entries].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  const lastStatusChange = ordered.filter(entry => entry.type === STATUS_CHANGE_TIMELINE_TYPE).at(-1);
-  const handedOff = ordered.some(entry => entry.type === HANDOFF_TIMELINE_TYPE && entry.createdAt >= since);
+  const lastDone = ordered.filter(entry => entry.type === MARKED_DONE_ACTIVITY).at(-1);
+  const lastHandoff = ordered.filter(entry => entry.type === HANDOFF_ACTIVITY && Date.parse(entry.createdAt) > Date.parse(since)).at(-1);
   return {
-    resolvedByAgent: !!agentActorId && lastStatusChange?.actorId === agentActorId,
-    handedOff,
+    resolvedByAgent: lastDone?.source === AGENT_SOURCE,
+    handedOff: !!lastHandoff,
+    handoffAt: lastHandoff?.createdAt ?? null,
   };
 }
 
@@ -180,6 +229,23 @@ function hasAgent(channel: string): boolean {
   return AGENT_CHANNELS.includes(channel);
 }
 
+/** A person was asked to step in and no account manager has replied yet. */
+export function awaitingFirstResponse(thread: SupportThread): boolean {
+  return thread.status === 'open' && !!thread.handed_off_at && !thread.first_response_at;
+}
+
+/** Whether the event needs the thread's activities: a resolution, or a possible Agent handoff. */
+export function needsTimeline(event: ProductlaneEvent, current: SupportThread | null): boolean {
+  if (!current || !THREAD_STATE_EVENTS.includes(event.type)) return false;
+  if (event.status === 'done') return current.status !== 'done';
+  return event.status === 'open' && hasAgent(current.channel) && !awaitingFirstResponse(current);
+}
+
+/** Whether a message event needs its author looked up: only a reply to a waiting thread can count. */
+export function needsMessageAuthor(event: ProductlaneEvent, current: SupportThread | null): boolean {
+  return event.type.startsWith('message.') && !!event.messageId && !!current && awaitingFirstResponse(current);
+}
+
 /**
  * The state change and email one event causes. `attioCompanyId` is only read for thread.created,
  * `managerEmails` only for messages and `facts` only for status changes. Throws ThreadNotStoredError
@@ -206,7 +272,7 @@ export function applyProductlaneEvent(
       status: 'open',
       agent_replied: false,
       assignee_email: event.assigneeEmail || null,
-      created_at: event.occurredAt,
+      created_at: event.createdAt || event.occurredAt,
       handed_off_at: needsPerson ? event.occurredAt : null,
       first_response_at: null,
       resolved_at: null,
@@ -220,9 +286,10 @@ export function applyProductlaneEvent(
   if (event.type.startsWith('message.')) {
     if (event.authorType === AGENT_AUTHOR_TYPE) return { thread: { ...current, agent_replied: true }, notify: null };
     // An account manager's email joins the thread through the support address on CC.
-    const fromManager = !!event.authorEmail && managerEmails.map(email => email.toLowerCase()).includes(event.authorEmail);
-    const waiting = current.status === 'open' && !!current.handed_off_at && !current.first_response_at;
-    if (!fromManager || !waiting || Date.parse(event.occurredAt) <= Date.parse(current.handed_off_at!)) {
+    const fromManager = event.authorType === 'person' || event.authorType === 'contact'
+      ? !!event.authorEmail && managerEmails.map(email => email.toLowerCase()).includes(event.authorEmail)
+      : false;
+    if (!fromManager || !awaitingFirstResponse(current) || Date.parse(event.occurredAt) <= Date.parse(current.handed_off_at!)) {
       return { thread: current, notify: null, skipped: 'not a first response' };
     }
     return { thread: { ...current, first_response_at: event.occurredAt }, notify: null };
@@ -232,7 +299,7 @@ export function applyProductlaneEvent(
     return { thread: { ...current, assignee_email: event.assigneeEmail || null }, notify: null };
   }
 
-  if (event.type !== 'thread.status_changed') return { thread: current, notify: null, skipped: `unhandled event ${event.type}` };
+  if (!THREAD_STATE_EVENTS.includes(event.type)) return { thread: current, notify: null, skipped: `unhandled event ${event.type}` };
 
   if (event.status === 'done') {
     if (current.status === 'done') return { thread: current, notify: null, skipped: 'already done' };
@@ -247,6 +314,7 @@ export function applyProductlaneEvent(
   }
 
   if (event.status !== 'open') return { thread: current, notify: null, skipped: `status ${event.status ?? 'missing'} ignored` };
+  if (current.status === 'open' && !facts?.handedOff) return { thread: current, notify: null, skipped: 'no change' };
 
   const reopened = current.status === 'done';
   const thread: SupportThread = { ...current, status: 'open' };
@@ -255,13 +323,13 @@ export function applyProductlaneEvent(
     thread.resolved_by_agent = false;
   }
   // A reopened thread on a channel without the Agent needs a person, as a new one would.
-  const agentHandoff = hasAgent(current.channel) && current.agent_replied && !!facts?.handedOff;
+  const agentHandoff = hasAgent(current.channel) && !!facts?.handedOff;
   const needsPerson = agentHandoff || (reopened && !hasAgent(current.channel));
-  const alreadyWaiting = !reopened && !!current.handed_off_at && !current.first_response_at;
+  const alreadyWaiting = !reopened && awaitingFirstResponse(current);
   if (!needsPerson || alreadyWaiting) {
     return { thread, notify: null, skipped: reopened ? undefined : 'no handoff' };
   }
-  thread.handed_off_at = event.occurredAt;
+  thread.handed_off_at = (agentHandoff && facts?.handoffAt) || event.occurredAt;
   thread.first_response_at = null;
   return { thread, notify: 'action_needed' };
 }
