@@ -535,7 +535,7 @@ function quotedAddress(email: string, name?: string): string {
 
 /**
  * A reply posted through the Productlane API shows under the API key's user, so it opens with the
- * name of the person who wrote it, after their Orbit profile picture when they have one.
+ * name of the person who wrote it, after their Attio profile picture when they have one.
  */
 export function replyWithAuthor(reply: MailReply, photoUrl?: string | null): string {
   const name = reply.fromName?.trim() || reply.from;
