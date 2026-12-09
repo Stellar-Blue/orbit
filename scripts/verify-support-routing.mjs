@@ -22,6 +22,7 @@ import {
   parseTimeline,
   productlaneLinkToSet,
   readTimeline,
+  replyWithAuthor,
   ThreadNotStoredError,
   verifyProductlaneSignature,
 } from '@/lib/support-routing';
@@ -300,6 +301,12 @@ assert(
     && sentBody.includes('Client &lt;Acme&gt; &lt;client@acme.example&gt;')
     && !sentBody.includes('<html>'),
   'The reply carries the client\'s email under it as the ticket\'s history'
+);
+
+assert(
+  replyWithAuthor({ ...mailReply, fromName: 'Maria <AM>' }).startsWith('<p><strong>Maria &lt;AM&gt;, StellarBlue:</strong></p>')
+    && replyWithAuthor(mailReply).includes('am2@stellarblue.example, StellarBlue:'),
+  'A reply posted through Productlane opens with the name of the account manager who wrote it'
 );
 
 // ---------- First response from Attio (nightly fallback) ----------

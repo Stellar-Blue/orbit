@@ -533,6 +533,15 @@ function quotedAddress(email: string, name?: string): string {
   return name ? `${escapeHtml(name)} &lt;${escapeHtml(email)}&gt;` : escapeHtml(email);
 }
 
+/**
+ * A reply posted through the Productlane API shows under the API key's user, so it opens with the
+ * name of the person who wrote it.
+ */
+export function replyWithAuthor(reply: MailReply): string {
+  const name = reply.fromName?.trim() || reply.from;
+  return `<p><strong>${escapeHtml(name)}, StellarBlue:</strong></p>\n${bodyContent(reply.html)}`;
+}
+
 /** The reply followed by the client's email, quoted the way Outlook quotes a reply. */
 export function replyWithHistory(replyHtml: string, original: ClientEmail): string {
   const sentAt = original.receivedAt

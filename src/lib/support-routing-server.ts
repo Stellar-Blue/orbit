@@ -8,6 +8,7 @@ import {
   buildClientReplyMime,
   EMAIL_CHANNEL,
   latestClientEmail,
+  replyWithAuthor,
   applyProductlaneEvent,
   buildNotificationMessage,
   companySupportStats,
@@ -430,7 +431,7 @@ async function postMailReply(
     if (!notSent) return `processed: reply from ${reply.from} emailed to the client from their mailbox`;
     console.warn('productlane reply: could not email as the account manager, posting to Productlane instead', current.thread_id, reply.from, notSent);
   }
-  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: reply.html });
+  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: replyWithAuthor(reply) });
   return `processed: reply from ${reply.from} posted to Productlane`;
 }
 
