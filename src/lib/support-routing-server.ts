@@ -226,8 +226,66 @@ async function productlane(config: SupportRoutingConfig, path: string): Promise<
     headers: { Authorization: `Bearer ${config.productlaneKey}`, Accept: 'application/json' },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
+  if (response.status === 404) throw new ProductlaneNotFoundError(path);
   if (!response.ok) throw new Error(`Productlane GET ${path} failed with HTTP ${response.status}`);
   return response.json();
+}
+
+/** A thread deleted in Productlane answers 404; its events can never succeed. */
+class ProductlaneNotFoundError extends Error {
+  constructor(path: string) {
+    super(`Productlane GET ${path} failed with HTTP 404`);
+  }
+}
+
+const THREAD_GONE = 'skipped: thread deleted in Productlane';
+
+/** Skips every waiting event of a thread that no longer exists in Productlane. */
+async function skipThreadEvents(admin: SupabaseClient, threadId: string): Promise<void> {
+  const { error } = await admin
+    .from('productlane_events')
+    .update({ status: 'skipped', result: THREAD_GONE, processed_at: new Date().toISOString() })
+    .eq('thread_id', threadId)
+    .in('status', ['pending', 'failed', 'processing']);
+  if (error) throw new Error(`Could not skip the events of deleted thread ${threadId}: ${error.message}`);
+}
+
+/**
+ * Productlane retries a delivery only 3 times, so a thread.created can be lost. For a thread with
+ * events but neither a stored row nor a thread.created event, store its current state from the API
+ * as that event. shortcut: a thread.created delivered during this call can still race it; the
+ * thread row upsert keeps one row, at worst one duplicate email.
+ */
+async function recoverMissingThreads(admin: SupabaseClient, config: SupportRoutingConfig, threadIds: string[]): Promise<void> {
+  const [stored, created] = await Promise.all([
+    admin.from('productlane_threads').select('thread_id').in('thread_id', threadIds),
+    admin.from('productlane_events').select('thread_id').in('thread_id', threadIds).eq('event_type', 'thread.created'),
+  ]);
+  const lookupError = stored.error || created.error;
+  if (lookupError) throw new Error(`Could not check stored threads: ${lookupError.message}`);
+  const known = new Set([...(stored.data || []), ...(created.data || [])].map(row => row.thread_id as string));
+  for (const threadId of threadIds.filter(id => !known.has(id))) {
+    try {
+      const snapshot = await productlane(config, `/threads/${encodeURIComponent(threadId)}`);
+      const { error } = await admin.from('productlane_events').upsert(
+        {
+          event_id: `recovered-${threadId}`,
+          event_type: 'thread.created',
+          thread_id: threadId,
+          payload: { type: 'thread.created', created_at: snapshot.created_at, data: snapshot },
+        },
+        { onConflict: 'event_id', ignoreDuplicates: true }
+      );
+      if (error) throw new Error(error.message);
+      console.info('productlane thread recovered from the API', threadId);
+    } catch (failure) {
+      if (failure instanceof ProductlaneNotFoundError) {
+        await skipThreadEvents(admin, threadId);
+        continue;
+      }
+      console.warn('productlane thread recovery failed', threadId, failure instanceof Error ? failure.message : failure);
+    }
+  }
 }
 
 // shortcut: one page each (100 activities, 100 messages); enough for a support thread, page through if threads grow longer.
@@ -336,6 +394,15 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
   if (error) throw new Error(`Could not read thread ${event.threadId}: ${error.message}`);
   const current = currentRow as SupportThread | null;
 
+  if (event.type === 'thread.deleted') {
+    await skipThreadEvents(admin, event.threadId);
+    if (!current) return 'skipped: thread deleted before it was stored';
+    const { error: deleteError } = await admin.from('productlane_threads').delete().eq('thread_id', event.threadId);
+    if (deleteError) throw new Error(`Could not delete thread ${event.threadId}: ${deleteError.message}`);
+    if (current.attio_company_id) await syncCompany(admin, config, current.attio_company_id);
+    return 'processed: thread deleted';
+  }
+
   const attioCompanyId = event.type === 'thread.created' && !current ? await mapClient(config, event.contactEmail) : null;
   let facts: TimelineFacts | null = null;
   if (needsTimeline(event, current)) {
@@ -411,6 +478,8 @@ export async function processThreadEvents(admin: SupabaseClient, threadIds: stri
     productlane: async () => (productlaneTeam ??= await productlaneMembers(config)),
   };
 
+  await recoverMissingThreads(admin, config, threadIds);
+
   const { data, error } = await admin
     .from('productlane_events')
     .select('event_id, event_type')
@@ -432,6 +501,12 @@ export async function processThreadEvents(admin: SupabaseClient, threadIds: stri
       console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, result);
       await finishEvent(admin, stored.event_id, status, result);
     } catch (failure) {
+      if (failure instanceof ProductlaneNotFoundError) {
+        summary.skipped += 1;
+        console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, THREAD_GONE);
+        await skipThreadEvents(admin, stored.thread_id);
+        continue;
+      }
       summary.failed += 1;
       const message = failure instanceof Error ? failure.message : String(failure);
       const giveUp = stored.attempts >= MAX_EVENT_ATTEMPTS && !(failure instanceof ThreadNotStoredError);

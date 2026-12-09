@@ -97,7 +97,7 @@ export function parseProductlaneEvent(body: unknown, receivedAt: string): Produc
     occurredAt: asString(data.updated_at) || asString(data.created_at) || asString(root.created_at) || receivedAt,
     createdAt: asString(data.created_at),
     contactEmail: asString(contact.email)?.toLowerCase(),
-    productlaneCompanyId: asString(company.id),
+    productlaneCompanyId: asString(company.id) || asString(contact.company_id),
     channel: asString(data.origin),
     subject: asString(data.title),
     status: asString(data.status),
@@ -261,7 +261,8 @@ export function applyProductlaneEvent(
   if (event.type === 'thread.created') {
     if (current) return { thread: current, notify: null, skipped: 'thread already stored' };
     const channel = event.channel || 'unknown';
-    const needsPerson = !hasAgent(channel);
+    // A thread recovered after it was closed needs nobody; its done event follows.
+    const needsPerson = !hasAgent(channel) && event.status !== 'done';
     const thread: SupportThread = {
       thread_id: event.threadId,
       attio_company_id: attioCompanyId,
@@ -273,7 +274,7 @@ export function applyProductlaneEvent(
       agent_replied: false,
       assignee_email: event.assigneeEmail || null,
       created_at: event.createdAt || event.occurredAt,
-      handed_off_at: needsPerson ? event.occurredAt : null,
+      handed_off_at: needsPerson ? event.createdAt || event.occurredAt : null,
       first_response_at: null,
       resolved_at: null,
       resolved_by_agent: false,

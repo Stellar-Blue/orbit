@@ -71,6 +71,8 @@ const widget = applyProductlaneEvent(newThread('live_chat'), null, 'co-1', [], n
 assert(widget.notify === null && widget.thread.handed_off_at === null, 'A new live chat thread waits for the Agent: no email, no first-response tracking');
 const email = applyProductlaneEvent(newThread('email'), null, 'co-1', [], null);
 assert(email.notify === 'action_needed' && email.thread.handed_off_at === created, 'A new email thread needs a person at once');
+const recoveredDone = applyProductlaneEvent({ ...newThread('email'), status: 'done', occurredAt: '2026-12-04T11:00:00.000Z', createdAt: created }, null, 'co-1', [], null);
+assert(recoveredDone.notify === null && recoveredDone.thread.handed_off_at === null, 'A thread recovered after it was closed sends nothing');
 
 const agentReplied = applyProductlaneEvent({ type: 'message.sent', threadId: 'th-1', occurredAt: created, authorType: 'ai' }, widget.thread, null, [], null).thread;
 const handoff = applyProductlaneEvent(
