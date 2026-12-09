@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { ATHENS_TIMEZONE } from '@/lib/integrations/types';
 
 /**
  * Productlane → Attio support routing (ENG-8892): the rules, free of I/O so the verify script runs them.
@@ -478,6 +479,12 @@ export interface ClientEmail {
   internetMessageId: string;
   references: string[];
   subject: string;
+  fromAddress: string;
+  fromName?: string;
+  to: string[];
+  receivedAt: string;
+  /** The email's whole HTML body, quoted under the reply as the ticket's history. */
+  html: string;
 }
 
 const REPLY_PREFIX = /^\s*((re|fw|fwd|aw|sv|απ|σχετ)\s*:\s*)+/i;
@@ -500,11 +507,48 @@ export function latestClientEmail(messages: unknown[], threadSubject: string): C
   if (!latest) return null;
   const headers = Array.isArray(latest.internetMessageHeaders) ? latest.internetMessageHeaders.map(asObject) : [];
   const referencesHeader = headers.find(header => asString(header.name)?.toLowerCase() === 'references');
+  const sender = asObject(asObject(latest.from).emailAddress);
+  const recipients = (Array.isArray(latest.toRecipients) ? latest.toRecipients : [])
+    .map(recipient => asString(asObject(asObject(recipient).emailAddress).address))
+    .filter((address): address is string => !!address);
   return {
     internetMessageId: asString(latest.internetMessageId)!,
     references: (asString(referencesHeader?.value) || '').split(/\s+/).filter(Boolean),
     subject: asString(latest.subject) || threadSubject,
+    fromAddress: asString(sender.address) || '',
+    fromName: asString(sender.name),
+    to: recipients,
+    receivedAt: asString(latest.receivedDateTime) || '',
+    html: asString(asObject(latest.body).content) || '',
   };
+}
+
+/** The inside of an HTML document's body, so a quoted email does not nest a second document. */
+function bodyContent(html: string): string {
+  const match = /<body[^>]*>([\s\S]*)<\/body>/i.exec(html);
+  return match ? match[1] : html;
+}
+
+function quotedAddress(email: string, name?: string): string {
+  return name ? `${escapeHtml(name)} &lt;${escapeHtml(email)}&gt;` : escapeHtml(email);
+}
+
+/** The reply followed by the client's email, quoted the way Outlook quotes a reply. */
+export function replyWithHistory(replyHtml: string, original: ClientEmail): string {
+  const sentAt = original.receivedAt
+    ? new Date(original.receivedAt).toLocaleString('en-GB', { timeZone: ATHENS_TIMEZONE, dateStyle: 'full', timeStyle: 'short' })
+    : '';
+  return [
+    `<div>${bodyContent(replyHtml)}</div>`,
+    '<hr style="display:inline-block;width:98%">',
+    '<div>',
+    `<b>From:</b> ${quotedAddress(original.fromAddress, original.fromName)}<br>`,
+    `<b>Sent:</b> ${escapeHtml(sentAt)}<br>`,
+    `<b>To:</b> ${original.to.map(address => escapeHtml(address)).join('; ')}<br>`,
+    `<b>Subject:</b> ${escapeHtml(original.subject)}`,
+    '</div><br>',
+    `<div>${bodyContent(original.html)}</div>`,
+  ].join('\n');
 }
 
 function mimeWord(text: string): string {
@@ -530,7 +574,7 @@ export function buildClientReplyMime(input: {
   const { reply, to, cc, original } = input;
   const subject = /^\s*re\s*:/i.test(original.subject) ? original.subject : `Re: ${original.subject}`;
   const references = [...original.references, original.internetMessageId].join(' ');
-  const body = Buffer.from(reply.html, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+  const body = Buffer.from(replyWithHistory(reply.html, original), 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
   return [
     `From: ${mimeAddress(reply.from, reply.fromName)}`,
     `To: ${to}`,

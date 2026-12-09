@@ -265,7 +265,15 @@ const supportCopy = (overrides = {}) => ({
 });
 const clientEmails = [
   supportCopy(),
-  supportCopy({ subject: 'Re: Prices missing', internetMessageId: '<second@acme.example>', receivedDateTime: '2026-12-04T10:00:00Z', internetMessageHeaders: [{ name: 'References', value: '<first@acme.example> <pl-reply@productlane.example>' }] }),
+  supportCopy({
+    subject: 'Re: Prices missing',
+    internetMessageId: '<second@acme.example>',
+    receivedDateTime: '2026-12-04T10:00:00Z',
+    internetMessageHeaders: [{ name: 'References', value: '<first@acme.example> <pl-reply@productlane.example>' }],
+    from: { emailAddress: { address: 'client@acme.example', name: 'Client <Acme>' } },
+    toRecipients: [{ emailAddress: { address: 'support@stellarblue.example' } }],
+    body: { content: '<html><head></head><body><p>Still no prices for tomorrow.</p></body></html>' },
+  }),
   supportCopy({ subject: 'Invoice question', internetMessageId: '<other@acme.example>', receivedDateTime: '2026-12-04T11:00:00Z' }),
 ];
 const clientEmail = latestClientEmail(clientEmails, 'Prices missing');
@@ -284,6 +292,14 @@ assert(
     && mime.includes('Cc: support@stellarblue.example')
     && mime.includes('Subject: Re: Prices missing\r\n'),
   'The email to the client comes from the account manager, answers the client\'s email and copies the support mailbox'
+);
+const bodyBase64 = mime.split('\r\n\r\n')[1].replace(/\r\n/g, '');
+const sentBody = Buffer.from(bodyBase64, 'base64').toString('utf8');
+assert(
+  sentBody.indexOf('We are on it.') < sentBody.indexOf('Still no prices for tomorrow.')
+    && sentBody.includes('Client &lt;Acme&gt; &lt;client@acme.example&gt;')
+    && !sentBody.includes('<html>'),
+  'The reply carries the client\'s email under it as the ticket\'s history'
 );
 
 // ---------- First response from Attio (nightly fallback) ----------

@@ -168,12 +168,13 @@ export async function graphGetMessage(mailbox: string, messageId: string): Promi
   return graphRequest('GET', url, undefined, undefined, { Prefer: 'outlook.body-content-type="html"' });
 }
 
-/** Messages of `mailbox` from one sender since a time, newest first (application Mail.Read). */
+/** Messages of `mailbox` from one sender since a time, newest first, with HTML bodies (application Mail.Read). */
 export async function graphMessagesFrom(mailbox: string, sender: string, sinceIso: string): Promise<GraphResult> {
   const filter = `receivedDateTime ge ${sinceIso} and from/emailAddress/address eq '${sender.replace(/'/g, "''")}'`;
-  const select = 'id,subject,internetMessageId,internetMessageHeaders,receivedDateTime';
+  const select = 'id,subject,from,toRecipients,body,internetMessageId,internetMessageHeaders,receivedDateTime';
   const query = `$filter=${encodeURIComponent(filter)}&$orderby=receivedDateTime desc&$top=50&$select=${select}`;
-  return graphRequest('GET', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/messages?${query}`);
+  const url = `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/messages?${query}`;
+  return graphRequest('GET', url, undefined, undefined, { Prefer: 'outlook.body-content-type="html"' });
 }
 
 /**
