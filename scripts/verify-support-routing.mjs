@@ -370,10 +370,10 @@ const managerDirect = parseMailboxEmail(mailboxMessage({
   ],
 }));
 assert(missedManagerEmail(managerDirect, 'am2@stellarblue.example', 'support@stellarblue.example')?.join() === 'client@acme.example', 'An account manager\'s email to the client without support is caught');
-const copy = buildManagerCopyMime({ ...managerDirect, mailbox: 'am2@stellarblue.example', threadId: 'th-email' }, 'support@stellarblue.example');
+const copy = buildManagerCopyMime({ ...managerDirect, mailbox: 'am2@stellarblue.example', threadId: 'th-email' }, 'support@stellarblue.example', 'Client Name');
 assert(
   copy.includes('From: Account Manager <am2@stellarblue.example>')
-    && copy.includes('To: support@stellarblue.example\r\n')
+    && copy.includes('To: Client Name <support@stellarblue.example>\r\n')
     && !copy.includes('client@acme.example')
     && copy.includes('References: <first@acme.example> <am-direct@stellarblue.example> <client-plain-reply@acme.example>'),
   'The copy goes to support only, as the account manager, and keeps the email chain so Productlane threads it'

@@ -510,7 +510,7 @@ async function recordMissedEmail(
   const original = await clientEmailInSupport(config, current);
   if (typeof original === 'string') throw new Error(`Cannot thread ${email.mailbox}'s email: ${original}`);
   const anchored: MissedEmail = { ...email, inReplyTo: original.internetMessageId, references: original.references };
-  const sent = await graphSendMime(email.mailbox, buildManagerCopyMime(anchored, config.supportMailbox));
+  const sent = await graphSendMime(email.mailbox, buildManagerCopyMime(anchored, config.supportMailbox, original.fromName));
   if (!sent.ok) throw new Error(`Could not copy ${email.mailbox}'s email to ${config.supportMailbox}: HTTP ${sent.status} ${sent.code ?? ''}`);
   return `processed: ${email.mailbox}'s email to the client copied to ${config.supportMailbox}`;
 }

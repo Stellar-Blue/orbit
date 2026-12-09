@@ -732,13 +732,14 @@ export function missedEmailThread(email: MailboxEmail, counterparts: string[], t
  * only. It keeps the email's threading headers, so Productlane adds it to the client's thread under
  * the manager's name; the client does not get it again.
  */
-export function buildManagerCopyMime(email: MissedEmail, supportMailbox: string): string {
+export function buildManagerCopyMime(email: MissedEmail, supportMailbox: string, clientName?: string): string {
   const references = [...email.references];
   if (email.inReplyTo && !references.includes(email.inReplyTo)) references.push(email.inReplyTo);
   const body = Buffer.from(email.html, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
   const lines = [
     `From: ${mimeAddress(email.from, email.fromName)}`,
-    `To: ${supportMailbox}`,
+    // Productlane names the recipient from this header; the client's name shows who the email was for.
+    `To: ${mimeAddress(supportMailbox, clientName)}`,
     `Subject: ${mimeWord(email.subject)}`,
   ];
   if (email.inReplyTo) lines.push(`In-Reply-To: ${email.inReplyTo}`);
