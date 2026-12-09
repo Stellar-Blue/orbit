@@ -20,6 +20,7 @@ import {
   applyMailReply,
   buildClientReplyMime,
   buildManagerCopyMime,
+  ClientEmail,
   EMAIL_CHANNEL,
   latestClientEmail,
   replyWithAuthor,
@@ -461,17 +462,26 @@ async function postMailReply(
 const CLIENT_EMAIL_LOOKBACK_MS = 60 * 60 * 1000;
 
 /**
- * Emails the reply to the client from the account manager's own mailbox, as an answer to the client's
- * latest email, with the support mailbox on CC so Productlane adds it to the thread under their name.
- * Returns why it could not, or null once sent.
+ * The client's latest email of a thread in the support mailbox, which Productlane has, so an email
+ * answering it lands in the same thread. A string says why it could not be found.
  */
-async function emailClientAsManager(config: SupportRoutingConfig, thread: SupportThread, reply: MailReply): Promise<string | null> {
+async function clientEmailInSupport(config: SupportRoutingConfig, thread: SupportThread): Promise<ClientEmail | string> {
   const since = new Date(Date.parse(thread.created_at) - CLIENT_EMAIL_LOOKBACK_MS).toISOString();
   const found = await graphMessagesFrom(config.supportMailbox, thread.contact_email, since);
   if (!found.ok) return `reading ${config.supportMailbox} failed: HTTP ${found.status} ${found.code ?? ''}`.trim();
   const messages = (found.event?.value as unknown[] | undefined) || [];
   const original = latestClientEmail(messages, thread.subject);
-  if (!original) return `no email from ${thread.contact_email} with this subject in ${config.supportMailbox}`;
+  return original ?? `no email from ${thread.contact_email} with this subject in ${config.supportMailbox}`;
+}
+
+/**
+ * Emails the reply to the client from the account manager's own mailbox, as an answer to the client's
+ * latest email, with the support mailbox on CC so Productlane adds it to the thread under their name.
+ * Returns why it could not, or null once sent.
+ */
+async function emailClientAsManager(config: SupportRoutingConfig, thread: SupportThread, reply: MailReply): Promise<string | null> {
+  const original = await clientEmailInSupport(config, thread);
+  if (typeof original === 'string') return original;
   const mime = buildClientReplyMime({ reply, to: thread.contact_email, cc: config.supportMailbox, original });
   const sent = await graphSendMime(reply.from, mime);
   if (!sent.ok) return `sending as ${reply.from} failed: HTTP ${sent.status} ${sent.code ?? ''}`.trim();
@@ -496,7 +506,11 @@ async function recordMissedEmail(
     .map(address => address.toLowerCase());
   if (!allowed.includes(email.mailbox)) return `skipped: ${email.mailbox} is not an account manager or the assignee of this client`;
 
-  const sent = await graphSendMime(email.mailbox, buildManagerCopyMime(email, config.supportMailbox));
+  // Graph gives no threading headers for sent mail, so the copy answers the client's latest email Productlane has.
+  const original = await clientEmailInSupport(config, current);
+  if (typeof original === 'string') throw new Error(`Cannot thread ${email.mailbox}'s email: ${original}`);
+  const anchored: MissedEmail = { ...email, inReplyTo: original.internetMessageId, references: original.references };
+  const sent = await graphSendMime(email.mailbox, buildManagerCopyMime(anchored, config.supportMailbox));
   if (!sent.ok) throw new Error(`Could not copy ${email.mailbox}'s email to ${config.supportMailbox}: HTTP ${sent.status} ${sent.code ?? ''}`);
   return `processed: ${email.mailbox}'s email to the client copied to ${config.supportMailbox}`;
 }
