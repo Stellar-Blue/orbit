@@ -71,6 +71,8 @@ export interface ProductlaneEvent {
   messageId?: string;
   authorType?: MessageAuthor['type'];
   authorEmail?: string;
+  /** To and Cc of an email message, to tell whether the account managers already got it. */
+  recipientEmails?: string[];
 }
 
 type Json = Record<string, unknown>;
@@ -216,7 +218,7 @@ export interface SupportThread {
   resolved_by_agent: boolean;
 }
 
-export type NotificationKind = 'action_needed' | 'resolved_by_agent';
+export type NotificationKind = 'action_needed' | 'client_message' | 'resolved_by_agent';
 
 export interface EventOutcome {
   thread: SupportThread;
@@ -248,8 +250,22 @@ export function needsTimeline(event: ProductlaneEvent, current: SupportThread | 
 }
 
 /** Whether a message event needs its author looked up: only a reply to a waiting thread can count. */
+/** A thread an account manager has already answered: a new client message there needs them again. */
+function answeredByPerson(thread: SupportThread): boolean {
+  return thread.status === 'open' && !!thread.handed_off_at && !!thread.first_response_at;
+}
+
 export function needsMessageAuthor(event: ProductlaneEvent, current: SupportThread | null): boolean {
-  return event.type.startsWith('message.') && !!event.messageId && !!current && awaitingFirstResponse(current);
+  return event.type.startsWith('message.') && !!event.messageId && !!current && (awaitingFirstResponse(current) || answeredByPerson(current));
+}
+
+/** To and Cc addresses of a message of `GET /threads/{id}/messages`; empty for chat and portal messages. */
+export function messageRecipients(message: unknown): string[] {
+  const item = asObject(message);
+  return [item.to, item.cc]
+    .flatMap(list => (Array.isArray(list) ? list : []))
+    .map(recipient => asString(asObject(recipient).email)?.toLowerCase())
+    .filter((address): address is string => !!address);
 }
 
 /**
@@ -296,6 +312,15 @@ export function applyProductlaneEvent(
     const fromManager = event.authorType === 'person' || event.authorType === 'contact'
       ? !!event.authorEmail && managerEmails.map(email => email.toLowerCase()).includes(event.authorEmail)
       : false;
+    const people = [...managerEmails, current.assignee_email]
+      .filter((address): address is string => !!address)
+      .map(address => address.toLowerCase());
+    // The client wrote again after a reply, through the widget or to the support address only: the
+    // account managers would otherwise never see it.
+    const clientWroteAgain = event.authorType === 'contact' && !fromManager && answeredByPerson(current)
+      && Date.parse(event.occurredAt) > Date.parse(current.first_response_at!)
+      && !(event.recipientEmails ?? []).some(address => people.includes(address));
+    if (clientWroteAgain) return { thread: current, notify: 'client_message' };
     if (!fromManager || !awaitingFirstResponse(current) || Date.parse(event.occurredAt) <= Date.parse(current.handed_off_at!)) {
       return { thread: current, notify: null, skipped: 'not a first response' };
     }
@@ -399,16 +424,23 @@ export function buildNotificationMessage(input: NotificationInput) {
   const assignee = thread.assignee_email?.toLowerCase();
   const recipients = assignee && !managers.includes(assignee) ? [...managers, assignee] : managers;
 
-  const label = kind === 'action_needed' ? 'Action needed' : 'Resolved by the Agent, no action needed';
+  const labels: Record<NotificationKind, string> = {
+    action_needed: 'Action needed',
+    client_message: 'New message from the client',
+    resolved_by_agent: 'Resolved by the Agent, no action needed',
+  };
+  const label = labels[kind];
+  const needsReply = kind !== 'resolved_by_agent';
+  const opening = kind === 'client_message' ? 'The client wrote again in this Productlane thread.' : 'This Productlane thread needs a person.';
   const subject = `Fwd: [${label}] ${clientName}: ${thread.subject}${replyMailbox ? ` ${replyTag(thread.thread_id)}` : ''}`;
   const replyLink = `mailto:${thread.contact_email}?cc=${encodeURIComponent(supportMailbox)}&subject=${encodeURIComponent(`Re: ${thread.subject}`)}`;
 
   let intro = '<p>The Productlane Agent resolved this thread. No action is needed.</p>';
   let replyLine = '';
-  if (kind === 'action_needed' && replyMailbox) {
-    intro = '<p>This Productlane thread needs a person. Reply to this email and keep the [ref:…] tag in the subject. Orbit adds your reply to the thread; an email client gets it from your own address, other clients through Productlane.</p>';
-  } else if (kind === 'action_needed') {
-    intro = '<p>This Productlane thread needs a person. Reply to the client from your own Outlook and keep the support address on CC.</p>';
+  if (needsReply && replyMailbox) {
+    intro = `<p>${opening} Reply to this email and keep the [ref:…] tag in the subject. Orbit adds your reply to the thread; an email client gets it from your own address, other clients through Productlane.</p>`;
+  } else if (needsReply) {
+    intro = `<p>${opening} Reply to the client from your own Outlook and keep the support address on CC.</p>`;
     replyLine = `<p><a href="${escapeHtml(replyLink)}">Reply to the client</a></p>`;
   }
   const messages = conversation

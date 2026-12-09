@@ -46,6 +46,7 @@ import {
   parseTimeline,
   productlaneLinkToSet,
   messageAuthor,
+  messageRecipients,
   messageText,
   needsMessageAuthor,
   needsTimeline,
@@ -552,6 +553,7 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
     const author = messageAuthor(message, await members.productlane());
     event.authorType = author.type;
     event.authorEmail = author.email;
+    event.recipientEmails = messageRecipients(message);
   }
 
   const companyId = current ? current.attio_company_id : attioCompanyId;

@@ -379,6 +379,33 @@ assert(
   'The copy goes to support only, as the account manager, and keeps the email chain so Productlane threads it'
 );
 
+// ---------- The client writes again after the account manager answered ----------
+const answeredThread = managerReply.thread;
+const clientAgain = (overrides = {}) => applyProductlaneEvent(
+  { ...message('client@acme.example', 'contact', '2026-12-04T10:30:00.000Z'), ...overrides },
+  answeredThread, null, accountManagers, null
+);
+assert(clientAgain().notify === 'client_message', 'A client message from the widget after a reply notifies the account managers');
+assert(
+  clientAgain({ recipientEmails: ['am2@stellarblue.example', 'support@stellarblue.example'] }).notify === null,
+  'A client email the account managers already got is not forwarded again'
+);
+assert(
+  applyProductlaneEvent(message('client@acme.example', 'contact', '2026-12-04T09:50:00.000Z'), handoff.thread, null, accountManagers, null).notify === null
+    && clientAgain({ authorEmail: 'am1@stellarblue.example', authorType: 'person' }).notify === null
+    && applyProductlaneEvent(message('client@acme.example', 'contact', '2026-12-04T10:30:00.000Z'), { ...answeredThread, status: 'done' }, null, accountManagers, null).notify === null,
+  'No extra email while the first notification is unanswered, for the account managers\' own messages, or on a closed thread'
+);
+const clientMessageMail = buildNotificationMessage({
+  kind: 'client_message', thread: answeredThread, clientName: 'Acme', managerEmails: accountManagers, conversation: [],
+  threadUrl: 'https://pl.example/t', supportMailbox: 'support@stellarblue.example', replyMailbox: 'feedback@stellarblue.example',
+});
+assert(
+  clientMessageMail.subject.startsWith('Fwd: [New message from the client] Acme:') && clientMessageMail.subject.includes('[ref:')
+    && clientMessageMail.replyTo[0].emailAddress.address === 'feedback@stellarblue.example',
+  'The new-message email can be answered like the first notification'
+);
+
 // ---------- First response from Attio (nightly fallback) ----------
 const managers = ['am1@stellarblue.example', 'am2@stellarblue.example'];
 const since = '2026-12-04T09:10:00.000Z';
