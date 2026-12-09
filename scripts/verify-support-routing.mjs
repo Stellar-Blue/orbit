@@ -18,14 +18,16 @@ import {
   firstManagerReplyAt,
   latestClientEmail,
   messageAuthor,
-  missedEmailSide,
   missedEmailThread,
+  missedManagerEmail,
   needsTimeline,
   parseMailboxEmail,
   parseMailReply,
   parseTimeline,
   productlaneLinkToSet,
   readTimeline,
+  redirectRule,
+  redirectScopes,
   replyWithAuthor,
   ThreadNotStoredError,
   verifyProductlaneSignature,
@@ -332,20 +334,31 @@ const mailboxMessage = (overrides = {}) => ({
 const emailThread = { ...handoff.thread, thread_id: 'th-email', channel: 'email', contact_email: 'client@acme.example', subject: 'Prices missing' };
 const otherThread = { ...emailThread, thread_id: 'th-other', subject: 'Invoice question' };
 const clientPlainReply = parseMailboxEmail(mailboxMessage());
-assert(
-  JSON.stringify(missedEmailSide(clientPlainReply, 'am2@stellarblue.example', 'support@stellarblue.example')) === JSON.stringify({ side: 'client', counterparts: ['client@acme.example'] })
-    && missedEmailThread(clientPlainReply, ['client@acme.example'], [otherThread, emailThread])?.thread_id === 'th-email',
-  'A client\'s plain reply to an account manager is caught and belongs to the thread with its subject'
+const scopes = redirectScopes(
+  [emailThread, otherThread, { ...emailThread, thread_id: 'th-done', status: 'done', subject: 'Old question' }, { ...emailThread, thread_id: 'th-chat', channel: 'live_chat', subject: 'Chat' }],
+  new Map([[emailThread.attio_company_id, ['AM2@stellarblue.example']]])
 );
 assert(
-  missedEmailSide(parseMailboxEmail(mailboxMessage({ ccRecipients: [{ emailAddress: { address: 'support@stellarblue.example' } }] })), 'am2@stellarblue.example', 'support@stellarblue.example') === null
-    && missedEmailSide(parseMailboxEmail(mailboxMessage({ from: { emailAddress: { address: 'support@stellarblue.example' } } })), 'am2@stellarblue.example', 'support@stellarblue.example') === null,
-  'An email with support on it, or Orbit\'s own notification, is not copied again'
+  JSON.stringify(scopes.get('am2@stellarblue.example')) === JSON.stringify({ contacts: ['client@acme.example'], subjects: ['invoice question', 'prices missing'] }),
+  'An account manager\'s redirect rule covers the contacts and subjects of their open email threads only'
+);
+const rule = redirectRule(scopes.get('am2@stellarblue.example'), 'support@stellarblue.example');
+assert(
+  rule.conditions.fromAddresses[0].emailAddress.address === 'client@acme.example'
+    && rule.exceptions.recipientContains[0] === 'support@stellarblue.example'
+    && rule.actions.redirectTo[0].emailAddress.address === 'support@stellarblue.example',
+  'The rule redirects the client\'s emails to support, except those that already have support on them'
+);
+assert(missedManagerEmail(clientPlainReply, 'am2@stellarblue.example', 'support@stellarblue.example') === null, 'A client\'s email is left to the redirect rule, never copied by Orbit');
+assert(
+  missedManagerEmail(parseMailboxEmail(mailboxMessage({ from: { emailAddress: { address: 'am2@stellarblue.example' } }, toRecipients: [{ emailAddress: { address: 'client@acme.example' } }], ccRecipients: [{ emailAddress: { address: 'support@stellarblue.example' } }] })), 'am2@stellarblue.example', 'support@stellarblue.example') === null,
+  'An account manager\'s email with support on it is not copied again'
 );
 assert(
   missedEmailThread(parseMailboxEmail(mailboxMessage({ subject: 'Lunch on Friday?' })), ['client@acme.example'], [emailThread]) === null
-    && missedEmailThread(clientPlainReply, ['client@acme.example'], [{ ...emailThread, channel: 'live_chat' }]) === null,
-  'Other emails with the client, and chat threads, are left alone'
+    && missedEmailThread(clientPlainReply, ['client@acme.example'], [{ ...emailThread, channel: 'live_chat' }]) === null
+    && missedEmailThread(clientPlainReply, ['client@acme.example'], [otherThread, emailThread])?.thread_id === 'th-email',
+  'An email belongs to the email thread with its subject; other emails and chat threads are left alone'
 );
 const managerDirect = parseMailboxEmail(mailboxMessage({
   internetMessageId: '<am-again@stellarblue.example>',
@@ -356,9 +369,8 @@ const managerDirect = parseMailboxEmail(mailboxMessage({
     { name: 'References', value: '<first@acme.example> <am-direct@stellarblue.example>' },
   ],
 }));
-const managerSide = missedEmailSide(managerDirect, 'am2@stellarblue.example', 'support@stellarblue.example');
-assert(managerSide?.side === 'manager' && managerSide.counterparts.join() === 'client@acme.example', 'An account manager\'s email to the client without support is caught');
-const copy = buildManagerCopyMime({ ...managerDirect, side: 'manager', mailbox: 'am2@stellarblue.example', threadId: 'th-email' }, 'support@stellarblue.example');
+assert(missedManagerEmail(managerDirect, 'am2@stellarblue.example', 'support@stellarblue.example')?.join() === 'client@acme.example', 'An account manager\'s email to the client without support is caught');
+const copy = buildManagerCopyMime({ ...managerDirect, mailbox: 'am2@stellarblue.example', threadId: 'th-email' }, 'support@stellarblue.example');
 assert(
   copy.includes('From: Account Manager <am2@stellarblue.example>')
     && copy.includes('To: support@stellarblue.example\r\n')

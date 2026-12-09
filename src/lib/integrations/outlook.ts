@@ -202,6 +202,23 @@ export async function graphSendMime(mailbox: string, mime: string): Promise<Grap
   return { ok: false, status: res.status, code: err.code, message: err.message };
 }
 
+/** Inbox rules of `mailbox` (application MailboxSettings.ReadWrite). */
+export async function graphListInboxRules(mailbox: string): Promise<GraphResult> {
+  return graphRequest('GET', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/mailFolders/inbox/messageRules`);
+}
+
+export async function graphCreateInboxRule(mailbox: string, rule: Record<string, unknown>): Promise<GraphResult> {
+  return graphRequest('POST', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/mailFolders/inbox/messageRules`, rule);
+}
+
+export async function graphUpdateInboxRule(mailbox: string, ruleId: string, rule: Record<string, unknown>): Promise<GraphResult> {
+  return graphRequest('PATCH', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/mailFolders/inbox/messageRules/${encodeURIComponent(ruleId)}`, rule);
+}
+
+export async function graphDeleteInboxRule(mailbox: string, ruleId: string): Promise<GraphResult> {
+  return graphRequest('DELETE', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/mailFolders/inbox/messageRules/${encodeURIComponent(ruleId)}`);
+}
+
 export async function graphGetEvent(mailboxEmail: string, eventId: string): Promise<GraphResult> {
   return graphRequest('GET', `${GRAPH_BASE}/users/${encodeURIComponent(mailboxEmail)}/calendar/events/${eventId}`);
 }

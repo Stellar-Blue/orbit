@@ -648,34 +648,73 @@ export function parseMailboxEmail(message: unknown): MailboxEmail | null {
   };
 }
 
-/** Who wrote an email that skipped support: the client, to the manager, or the manager, to the client. */
-export type MissedEmailSide = 'client' | 'manager';
-
 export interface MissedEmail extends MailboxEmail {
-  side: MissedEmailSide;
-  /** The account manager whose mailbox it is in. */
+  /** The account manager who sent it. */
   mailbox: string;
   threadId: string;
 }
 
 /**
- * Whether an email in an account manager's mailbox skipped the support mailbox, and the addresses on
- * the client's side it was between. Null when support was on it, so Productlane already has it.
+ * The client-side addresses of an account manager's email that left the support mailbox out, or null
+ * when support was on it (Productlane already has it) or it is not the manager's own email. Client
+ * emails that skip support reach Productlane through the redirect rule instead.
  */
-export function missedEmailSide(
-  email: MailboxEmail,
-  mailbox: string,
-  supportMailbox: string
-): { side: MissedEmailSide; counterparts: string[] } | null {
+export function missedManagerEmail(email: MailboxEmail, mailbox: string, supportMailbox: string): string[] | null {
   const support = supportMailbox.toLowerCase();
   const owner = mailbox.toLowerCase();
-  if ([email.from, ...email.to, ...email.cc].includes(support)) return null;
-  if (email.from === owner) {
-    const counterparts = [...email.to, ...email.cc].filter(address => address !== owner);
-    return counterparts.length ? { side: 'manager', counterparts } : null;
+  if (email.from !== owner) return null;
+  if ([...email.to, ...email.cc].includes(support)) return null;
+  const counterparts = [...email.to, ...email.cc].filter(address => address !== owner);
+  return counterparts.length ? counterparts : null;
+}
+
+/** Name of the Outlook rule Orbit keeps in each account manager's Inbox. */
+export const REDIRECT_RULE_NAME = 'Orbit: Productlane support threads';
+
+/** What an account manager's redirect rule must match: the contacts and subjects of their open email threads. */
+export interface RedirectScope {
+  contacts: string[];
+  subjects: string[];
+}
+
+/**
+ * The open email threads each account manager answers for, as the contacts and subjects their
+ * redirect rule matches. `managersByCompany` holds each client's account managers.
+ */
+export function redirectScopes(threads: SupportThread[], managersByCompany: Map<string, string[]>): Map<string, RedirectScope> {
+  const scopes = new Map<string, { contacts: Set<string>; subjects: Set<string> }>();
+  const open = threads.filter(thread => thread.channel === EMAIL_CHANNEL && thread.status === 'open' && thread.attio_company_id);
+  for (const thread of open) {
+    const subject = baseSubject(thread.subject);
+    if (!subject) continue;
+    const owners = [...(managersByCompany.get(thread.attio_company_id!) ?? []), thread.assignee_email]
+      .filter((address): address is string => !!address)
+      .map(address => address.toLowerCase());
+    for (const owner of owners) {
+      const scope = scopes.get(owner) ?? { contacts: new Set<string>(), subjects: new Set<string>() };
+      scope.contacts.add(thread.contact_email.toLowerCase());
+      scope.subjects.add(subject);
+      scopes.set(owner, scope);
+    }
   }
-  if (![...email.to, ...email.cc].includes(owner)) return null;
-  return { side: 'client', counterparts: [email.from] };
+  return new Map([...scopes].map(([owner, scope]) => [owner, { contacts: [...scope.contacts].sort(), subjects: [...scope.subjects].sort() }]));
+}
+
+/**
+ * The Graph `messageRule` that redirects a client's email about an open thread to the support mailbox
+ * when the client left support out. A redirect keeps the email's From and To, so Productlane shows it
+ * in the thread as the client's email to the account manager.
+ */
+export function redirectRule(scope: RedirectScope, supportMailbox: string): Record<string, unknown> {
+  const address = (email: string) => ({ emailAddress: { address: email } });
+  return {
+    displayName: REDIRECT_RULE_NAME,
+    sequence: 1,
+    isEnabled: true,
+    conditions: { fromAddresses: scope.contacts.map(address), subjectContains: scope.subjects },
+    exceptions: { recipientContains: [supportMailbox] },
+    actions: { redirectTo: [address(supportMailbox)], stopProcessingRules: false },
+  };
 }
 
 /** The client's email thread an email belongs to: same contact, same subject, the latest one. */

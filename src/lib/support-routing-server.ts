@@ -1,14 +1,18 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getVaultSecret, setVaultSecret } from '@/lib/integrations/server';
 import {
+  graphCreateInboxRule,
   graphCreateSubscription,
+  graphDeleteInboxRule,
   graphDeleteSubscription,
   graphGetMailboxMessage,
   graphGetMessage,
+  graphListInboxRules,
   graphMessagesFrom,
   graphRenewSubscription,
   graphSendMail,
   graphSendMime,
+  graphUpdateInboxRule,
 } from '@/lib/integrations/outlook';
 import { randomBytes } from 'node:crypto';
 import { getAttioKey } from '@/lib/integrations/attio';
@@ -31,8 +35,11 @@ import {
   MAIL_REPLY_EVENT,
   MailReply,
   MissedEmail,
-  missedEmailSide,
   missedEmailThread,
+  missedManagerEmail,
+  REDIRECT_RULE_NAME,
+  redirectRule,
+  redirectScopes,
   NotificationKind,
   parseProductlaneEvent,
   parseTimeline,
@@ -472,9 +479,8 @@ async function emailClientAsManager(config: SupportRoutingConfig, thread: Suppor
 }
 
 /**
- * Adds an email that skipped the support mailbox to its Productlane thread. A client's email is
- * recorded as the contact's message, which Productlane does not send anywhere; an account manager's
- * email reaches the thread as a copy sent as them to the support mailbox.
+ * Adds an account manager's email to the client that skipped the support mailbox to its Productlane
+ * thread, as a copy sent as them to the support mailbox only.
  */
 async function recordMissedEmail(
   config: SupportRoutingConfig,
@@ -490,10 +496,6 @@ async function recordMissedEmail(
     .map(address => address.toLowerCase());
   if (!allowed.includes(email.mailbox)) return `skipped: ${email.mailbox} is not an account manager or the assignee of this client`;
 
-  if (email.side === 'client') {
-    await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: email.html, author: 'contact' });
-    return `processed: client email to ${email.mailbox} added to the thread`;
-  }
   const sent = await graphSendMime(email.mailbox, buildManagerCopyMime(email, config.supportMailbox));
   if (!sent.ok) throw new Error(`Could not copy ${email.mailbox}'s email to ${config.supportMailbox}: HTTP ${sent.status} ${sent.code ?? ''}`);
   return `processed: ${email.mailbox}'s email to the client copied to ${config.supportMailbox}`;
@@ -559,6 +561,15 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
     return 'processed: client not mapped';
   }
   await syncCompany(admin, config, companyId!);
+  const emailThreadChanged = outcome.thread.channel === EMAIL_CHANNEL && current?.status !== outcome.thread.status;
+  if (emailThreadChanged) {
+    // A failed rule update is retried by the nightly job; the thread itself is already saved.
+    try {
+      await syncRedirectRules(admin, config, await members.attio(), client!.managerEmails);
+    } catch (failure) {
+      console.error('productlane redirect rules: update failed', event.threadId, failure instanceof Error ? failure.message : String(failure));
+    }
+  }
   return outcome.notify ? `processed: ${outcome.notify} email sent` : 'processed';
 }
 
@@ -874,7 +885,7 @@ export async function handleReplyNotification(admin: SupabaseClient, body: unkno
 type MailboxWatches = Record<string, { mailbox: string; folder: string; expiresAt: string }>;
 
 const MAILBOX_WATCH_KEY = 'mailbox_watch_subscriptions';
-const WATCHED_FOLDERS = ['Inbox', 'SentItems'];
+const WATCHED_FOLDERS = ['SentItems'];
 
 async function readMailboxWatches(admin: SupabaseClient): Promise<MailboxWatches> {
   const { data, error } = await admin.from('integration_settings').select('value').eq('provider', 'productlane').eq('key', MAILBOX_WATCH_KEY).maybeSingle();
@@ -890,6 +901,7 @@ async function accountManagerMailboxes(admin: SupabaseClient, config: SupportRou
   const companyIds = new Set((data || []).map(row => row.attio_company_id as string));
   const members = await workspaceMemberEmails(config);
   const mailboxes = new Set<string>();
+  // shortcut: one Attio read per client, fine for tens of clients; batch it if that grows.
   for (const companyId of companyIds) {
     const client = await getClientAccount(config, companyId, members);
     client.managerEmails.forEach(email => mailboxes.add(email.toLowerCase()));
@@ -898,7 +910,7 @@ async function accountManagerMailboxes(admin: SupabaseClient, config: SupportRou
 }
 
 /**
- * Keeps Graph subscriptions on new mail in every account manager's Inbox and Sent Items, so emails
+ * Keeps a Graph subscription on every account manager's Sent Items and their redirect rule, so emails
  * between a manager and a client that leave the support mailbox out still reach the thread. Run by
  * the nightly job: it renews subscriptions before they lapse, adds new managers and drops old ones.
  */
@@ -916,7 +928,7 @@ export async function ensureMailboxWatch(admin: SupabaseClient): Promise<string>
   const clientState = await replyClientState(admin);
 
   for (const [id, watch] of Object.entries(watches)) {
-    if (wanted.has(watch.mailbox)) continue;
+    if (wanted.has(watch.mailbox) && WATCHED_FOLDERS.includes(watch.folder)) continue;
     const removed = await graphDeleteSubscription(id);
     if (!removed.ok && removed.status !== 404) console.warn('productlane mailbox watch: could not remove', watch.mailbox, watch.folder, removed.status, removed.code);
     counts.removed += 1;
@@ -956,11 +968,12 @@ export async function ensureMailboxWatch(admin: SupabaseClient): Promise<string>
   }
 
   await saveSettings(admin, { [MAILBOX_WATCH_KEY]: JSON.stringify(kept) });
-  return `${wanted.size} mailboxes: ${counts.created} created, ${counts.renewed} renewed, ${counts.removed} removed, ${counts.failed} failed`;
+  const rules = await syncRedirectRules(admin, config, await workspaceMemberEmails(config), [...wanted]);
+  return `${wanted.size} mailboxes: ${counts.created} created, ${counts.renewed} renewed, ${counts.removed} removed, ${counts.failed} failed; rules: ${rules}`;
 }
 
 /**
- * Handles a Graph notification for an account manager's mailbox: an email between the manager and the
+ * Handles a Graph notification for an account manager's Sent Items: an email from the manager to the
  * contact of an email thread that left the support mailbox out is stored as a `mail.missed` event of
  * that thread, then the thread's events are processed. Everything else is ignored without being stored.
  */
@@ -985,14 +998,14 @@ export async function handleMailboxNotification(admin: SupabaseClient, body: unk
     }
     const email = parseMailboxEmail(fetched.event);
     if (!email) continue;
-    const side = missedEmailSide(email, mailbox, config.supportMailbox);
-    if (!side) continue;
-    const { data, error } = await admin.from('productlane_threads').select('*').eq('channel', 'email').in('contact_email', side.counterparts);
+    const counterparts = missedManagerEmail(email, mailbox, config.supportMailbox);
+    if (!counterparts) continue;
+    const { data, error } = await admin.from('productlane_threads').select('*').eq('channel', EMAIL_CHANNEL).in('contact_email', counterparts);
     if (error) throw new Error(`Could not find the thread of ${messageId}: ${error.message}`);
-    const thread = missedEmailThread(email, side.counterparts, (data || []) as SupportThread[]);
+    const thread = missedEmailThread(email, counterparts, (data || []) as SupportThread[]);
     if (!thread) continue;
 
-    const missed: MissedEmail = { ...email, side: side.side, mailbox, threadId: thread.thread_id };
+    const missed: MissedEmail = { ...email, mailbox, threadId: thread.thread_id };
     const { error: storeError } = await admin.from('productlane_events').upsert(
       {
         event_id: `mail-missed-${email.internetMessageId}`,
@@ -1003,8 +1016,57 @@ export async function handleMailboxNotification(admin: SupabaseClient, body: unk
       { onConflict: 'event_id', ignoreDuplicates: true }
     );
     if (storeError) throw new Error(`Could not store email ${messageId}: ${storeError.message}`);
-    console.info('productlane mailbox watch: email skipped support', thread.thread_id, side.side, mailbox);
+    console.info('productlane mailbox watch: manager email skipped support', thread.thread_id, mailbox);
     threadIds.add(thread.thread_id);
   }
   if (threadIds.size) await processThreadEvents(admin, [...threadIds]);
+}
+
+/**
+ * Writes the redirect rule of each mailbox in `mailboxes` from the open email threads it answers for:
+ * created or updated while it has threads, deleted once it has none. Returns a summary for the log.
+ */
+async function syncRedirectRules(
+  admin: SupabaseClient,
+  config: SupportRoutingConfig,
+  attioMembers: Map<string, string>,
+  mailboxes: string[]
+): Promise<string> {
+  if (!config.supportMailbox || !mailboxes.length) return 'none';
+  const { data, error } = await admin.from('productlane_threads').select('*').eq('channel', EMAIL_CHANNEL).eq('status', 'open');
+  if (error) throw new Error(`Could not list the open email threads: ${error.message}`);
+  const threads = (data || []) as SupportThread[];
+  const managersByCompany = new Map<string, string[]>();
+  for (const companyId of new Set(threads.map(thread => thread.attio_company_id).filter((id): id is string => !!id))) {
+    managersByCompany.set(companyId, (await getClientAccount(config, companyId, attioMembers)).managerEmails);
+  }
+  const scopes = redirectScopes(threads, managersByCompany);
+
+  const counts = { written: 0, deleted: 0, failed: 0 };
+  for (const mailbox of new Set(mailboxes.map(address => address.toLowerCase()))) {
+    const listed = await graphListInboxRules(mailbox);
+    if (!listed.ok) {
+      console.error('productlane redirect rules: could not read', mailbox, listed.status, listed.code, listed.message);
+      counts.failed += 1;
+      continue;
+    }
+    const existing = ((listed.event?.value as Array<{ id: string; displayName?: string }> | undefined) || [])
+      .find(rule => rule.displayName === REDIRECT_RULE_NAME);
+    const scope = scopes.get(mailbox);
+    let result;
+    if (!scope) {
+      if (!existing) continue;
+      result = await graphDeleteInboxRule(mailbox, existing.id);
+      if (result.ok) counts.deleted += 1;
+    } else {
+      const rule = redirectRule(scope, config.supportMailbox);
+      result = existing ? await graphUpdateInboxRule(mailbox, existing.id, rule) : await graphCreateInboxRule(mailbox, rule);
+      if (result.ok) counts.written += 1;
+    }
+    if (!result.ok) {
+      console.error('productlane redirect rules: could not write', mailbox, result.status, result.code, result.message);
+      counts.failed += 1;
+    }
+  }
+  return `${counts.written} written, ${counts.deleted} deleted, ${counts.failed} failed`;
 }
