@@ -1,10 +1,13 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getVaultSecret, setVaultSecret } from '@/lib/integrations/server';
-import { graphCreateSubscription, graphGetMessage, graphRenewSubscription, graphSendMail } from '@/lib/integrations/outlook';
+import { graphCreateSubscription, graphGetMessage, graphMessagesFrom, graphRenewSubscription, graphSendMail, graphSendMime } from '@/lib/integrations/outlook';
 import { randomBytes } from 'node:crypto';
 import { getAttioKey } from '@/lib/integrations/attio';
 import {
   applyMailReply,
+  buildClientReplyMime,
+  EMAIL_CHANNEL,
+  latestClientEmail,
   applyProductlaneEvent,
   buildNotificationMessage,
   companySupportStats,
@@ -422,8 +425,34 @@ async function postMailReply(
     if (error) throw new Error(`Could not save thread ${current.thread_id}: ${error.message}`);
     await syncCompany(admin, config, current.attio_company_id!);
   }
+  if (current.channel === EMAIL_CHANNEL) {
+    const notSent = await emailClientAsManager(config, current, reply);
+    if (!notSent) return `processed: reply from ${reply.from} emailed to the client from their mailbox`;
+    console.warn('productlane reply: could not email as the account manager, posting to Productlane instead', current.thread_id, reply.from, notSent);
+  }
   await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: reply.html });
   return `processed: reply from ${reply.from} posted to Productlane`;
+}
+
+/** How far before a thread's creation the client's first email may have arrived in the support mailbox. */
+const CLIENT_EMAIL_LOOKBACK_MS = 60 * 60 * 1000;
+
+/**
+ * Emails the reply to the client from the account manager's own mailbox, as an answer to the client's
+ * latest email, with the support mailbox on CC so Productlane adds it to the thread under their name.
+ * Returns why it could not, or null once sent.
+ */
+async function emailClientAsManager(config: SupportRoutingConfig, thread: SupportThread, reply: MailReply): Promise<string | null> {
+  const since = new Date(Date.parse(thread.created_at) - CLIENT_EMAIL_LOOKBACK_MS).toISOString();
+  const found = await graphMessagesFrom(config.supportMailbox, thread.contact_email, since);
+  if (!found.ok) return `reading ${config.supportMailbox} failed: HTTP ${found.status} ${found.code ?? ''}`.trim();
+  const messages = (found.event?.value as unknown[] | undefined) || [];
+  const original = latestClientEmail(messages, thread.subject);
+  if (!original) return `no email from ${thread.contact_email} with this subject in ${config.supportMailbox}`;
+  const mime = buildClientReplyMime({ reply, to: thread.contact_email, cc: config.supportMailbox, original });
+  const sent = await graphSendMime(reply.from, mime);
+  if (!sent.ok) return `sending as ${reply.from} failed: HTTP ${sent.status} ${sent.code ?? ''}`.trim();
+  return null;
 }
 
 interface MemberLookups {

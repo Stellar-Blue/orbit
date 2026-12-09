@@ -11,9 +11,11 @@ import { createHmac } from 'node:crypto';
 import {
   applyMailReply,
   applyProductlaneEvent,
+  buildClientReplyMime,
   buildNotificationMessage,
   companySupportStats,
   firstManagerReplyAt,
+  latestClientEmail,
   messageAuthor,
   needsTimeline,
   parseMailReply,
@@ -251,6 +253,37 @@ assert(assigneeOutcome.post && assigneeOutcome.thread.first_response_at === null
 assert(
   !applyMailReply(parseMailReply(graphReply({ internetMessageHeaders: [{ name: 'Auto-Submitted', value: 'auto-replied' }] })), waitingThread, accountManagers).post,
   'An out-of-office reply is never posted to the client'
+);
+
+// ---------- Replying to an email client from the account manager's mailbox ----------
+const supportCopy = (overrides = {}) => ({
+  subject: 'Prices missing',
+  internetMessageId: '<first@acme.example>',
+  receivedDateTime: '2026-12-04T09:00:00Z',
+  internetMessageHeaders: [],
+  ...overrides,
+});
+const clientEmails = [
+  supportCopy(),
+  supportCopy({ subject: 'Re: Prices missing', internetMessageId: '<second@acme.example>', receivedDateTime: '2026-12-04T10:00:00Z', internetMessageHeaders: [{ name: 'References', value: '<first@acme.example> <pl-reply@productlane.example>' }] }),
+  supportCopy({ subject: 'Invoice question', internetMessageId: '<other@acme.example>', receivedDateTime: '2026-12-04T11:00:00Z' }),
+];
+const clientEmail = latestClientEmail(clientEmails, 'Prices missing');
+assert(clientEmail?.internetMessageId === '<second@acme.example>', 'The reply answers the client\'s latest email of this thread, not a newer email about something else');
+assert(latestClientEmail(clientEmails, 'Contract renewal') === null, 'With no email of this thread in the support mailbox, Orbit does not email the client as the manager');
+const mime = buildClientReplyMime({
+  reply: { ...mailReply, fromName: 'Account Manager' },
+  to: 'client@acme.example',
+  cc: 'support@stellarblue.example',
+  original: clientEmail,
+});
+assert(
+  mime.includes('From: Account Manager <am2@stellarblue.example>')
+    && mime.includes('In-Reply-To: <second@acme.example>')
+    && mime.includes('References: <first@acme.example> <pl-reply@productlane.example> <second@acme.example>')
+    && mime.includes('Cc: support@stellarblue.example')
+    && mime.includes('Subject: Re: Prices missing\r\n'),
+  'The email to the client comes from the account manager, answers the client\'s email and copies the support mailbox'
 );
 
 // ---------- First response from Attio (nightly fallback) ----------

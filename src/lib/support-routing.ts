@@ -403,7 +403,7 @@ export function buildNotificationMessage(input: NotificationInput) {
   let intro = '<p>The Productlane Agent resolved this thread. No action is needed.</p>';
   let replyLine = '';
   if (kind === 'action_needed' && replyMailbox) {
-    intro = '<p>This Productlane thread needs a person. Reply to this email: Orbit adds your reply to the thread, and the client gets it from the support address. Keep the [ref:…] tag in the subject.</p>';
+    intro = '<p>This Productlane thread needs a person. Reply to this email and keep the [ref:…] tag in the subject. Orbit adds your reply to the thread; an email client gets it from your own address, other clients through Productlane.</p>';
   } else if (kind === 'action_needed') {
     intro = '<p>This Productlane thread needs a person. Reply to the client from your own Outlook and keep the support address on CC.</p>';
     replyLine = `<p><a href="${escapeHtml(replyLink)}">Reply to the client</a></p>`;
@@ -439,6 +439,8 @@ export interface MailReply {
   messageId: string;
   threadId: string;
   from: string;
+  /** The sender's display name, so an email sent as them shows their name. */
+  fromName?: string;
   html: string;
   receivedAt: string;
   /** Out-of-office and other automatic replies, which must never reach the client. */
@@ -451,7 +453,8 @@ export function parseMailReply(message: unknown): MailReply | null {
   const subject = asString(item.subject) || '';
   const threadId = threadIdFromSubject(subject);
   const html = asString(asObject(item.uniqueBody).content);
-  const from = asString(asObject(asObject(item.from).emailAddress).address)?.toLowerCase();
+  const sender = asObject(asObject(item.from).emailAddress);
+  const from = asString(sender.address)?.toLowerCase();
   if (!threadId || !html || !from) return null;
   const headers = Array.isArray(item.internetMessageHeaders) ? item.internetMessageHeaders.map(asObject) : [];
   const autoSubmitted = headers.find(header => asString(header.name)?.toLowerCase() === 'auto-submitted');
@@ -460,10 +463,87 @@ export function parseMailReply(message: unknown): MailReply | null {
     messageId: asString(item.id) || '',
     threadId,
     from,
+    fromName: asString(sender.name),
     html,
     receivedAt: asString(item.receivedDateTime) || new Date().toISOString(),
     automatic: automaticHeader || /^automatic reply:/i.test(subject),
   };
+}
+
+/** The channel whose client gets an account manager's reply from that manager's own mailbox. */
+export const EMAIL_CHANNEL = 'email';
+
+/** The client's latest email of a thread, as received in the support mailbox. */
+export interface ClientEmail {
+  internetMessageId: string;
+  references: string[];
+  subject: string;
+}
+
+const REPLY_PREFIX = /^\s*((re|fw|fwd|aw|sv|απ|σχετ)\s*:\s*)+/i;
+
+function baseSubject(subject: string): string {
+  return subject.replace(REPLY_PREFIX, '').replace(REPLY_TAG, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * The client's latest email whose subject is the thread's, from Graph messages of the support mailbox.
+ * Null when none matches: a reply must never be threaded into another conversation.
+ */
+export function latestClientEmail(messages: unknown[], threadSubject: string): ClientEmail | null {
+  const wanted = baseSubject(threadSubject);
+  const matches = messages
+    .map(asObject)
+    .filter(item => asString(item.internetMessageId) && baseSubject(asString(item.subject) || '') === wanted)
+    .sort((a, b) => Date.parse(asString(b.receivedDateTime) || '') - Date.parse(asString(a.receivedDateTime) || ''));
+  const latest = matches[0];
+  if (!latest) return null;
+  const headers = Array.isArray(latest.internetMessageHeaders) ? latest.internetMessageHeaders.map(asObject) : [];
+  const referencesHeader = headers.find(header => asString(header.name)?.toLowerCase() === 'references');
+  return {
+    internetMessageId: asString(latest.internetMessageId)!,
+    references: (asString(referencesHeader?.value) || '').split(/\s+/).filter(Boolean),
+    subject: asString(latest.subject) || threadSubject,
+  };
+}
+
+function mimeWord(text: string): string {
+  if (/^[\x20-\x7e]*$/.test(text)) return text;
+  return `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`;
+}
+
+function mimeAddress(email: string, name?: string): string {
+  if (!name) return email;
+  return `${mimeWord(name.replace(/["\\]/g, ''))} <${email}>`;
+}
+
+/**
+ * An account manager's reply to the client as a MIME message, answering the client's email so the
+ * client's mail app and Productlane both keep it in the same conversation.
+ */
+export function buildClientReplyMime(input: {
+  reply: MailReply;
+  to: string;
+  cc: string;
+  original: ClientEmail;
+}): string {
+  const { reply, to, cc, original } = input;
+  const subject = /^\s*re\s*:/i.test(original.subject) ? original.subject : `Re: ${original.subject}`;
+  const references = [...original.references, original.internetMessageId].join(' ');
+  const body = Buffer.from(reply.html, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+  return [
+    `From: ${mimeAddress(reply.from, reply.fromName)}`,
+    `To: ${to}`,
+    `Cc: ${cc}`,
+    `Subject: ${mimeWord(subject)}`,
+    `In-Reply-To: ${original.internetMessageId}`,
+    `References: ${references}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/html; charset=utf-8',
+    'Content-Transfer-Encoding: base64',
+    '',
+    body,
+  ].join('\r\n');
 }
 
 export interface MailReplyOutcome {
@@ -475,7 +555,8 @@ export interface MailReplyOutcome {
 
 /**
  * Whether a reply goes to the client. Only the client's account managers and the thread's assignee
- * may answer through Orbit: anyone else could otherwise write to a client from the support address.
+ * may answer through Orbit: anyone else could otherwise write to a client from the support address
+ * or from a manager's mailbox.
  */
 export function applyMailReply(reply: MailReply, current: SupportThread, managerEmails: string[]): MailReplyOutcome {
   if (reply.automatic) return { post: false, thread: current, skipped: 'automatic reply' };

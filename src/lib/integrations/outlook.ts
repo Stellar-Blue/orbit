@@ -168,6 +168,32 @@ export async function graphGetMessage(mailbox: string, messageId: string): Promi
   return graphRequest('GET', url, undefined, undefined, { Prefer: 'outlook.body-content-type="html"' });
 }
 
+/** Messages of `mailbox` from one sender since a time, newest first (application Mail.Read). */
+export async function graphMessagesFrom(mailbox: string, sender: string, sinceIso: string): Promise<GraphResult> {
+  const filter = `receivedDateTime ge ${sinceIso} and from/emailAddress/address eq '${sender.replace(/'/g, "''")}'`;
+  const select = 'id,subject,internetMessageId,internetMessageHeaders,receivedDateTime';
+  const query = `$filter=${encodeURIComponent(filter)}&$orderby=receivedDateTime desc&$top=50&$select=${select}`;
+  return graphRequest('GET', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/messages?${query}`);
+}
+
+/**
+ * Sends a MIME message as `mailbox` (application Mail.Send). MIME keeps headers Graph's JSON send
+ * cannot set, such as In-Reply-To and References. Graph answers 202 with no body.
+ */
+export async function graphSendMime(mailbox: string, mime: string): Promise<GraphResult> {
+  const token = await getGraphToken();
+  if (!token) return { ok: false, status: 0, code: 'no_token' };
+  const res = await fetch(`${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/sendMail`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'text/plain' },
+    body: Buffer.from(mime, 'utf8').toString('base64'),
+  });
+  if (res.ok) return { ok: true };
+  const data = await res.json().catch(() => ({}));
+  const err = (data.error as { code?: string; message?: string }) || {};
+  return { ok: false, status: res.status, code: err.code, message: err.message };
+}
+
 export async function graphGetEvent(mailboxEmail: string, eventId: string): Promise<GraphResult> {
   return graphRequest('GET', `${GRAPH_BASE}/users/${encodeURIComponent(mailboxEmail)}/calendar/events/${eventId}`);
 }
