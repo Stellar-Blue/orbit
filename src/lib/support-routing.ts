@@ -25,6 +25,8 @@ const THREAD_STATE_EVENTS = ['thread.status_changed', 'thread.updated'];
 const MAX_MESSAGE_CHARS = 2000;
 /** Event type Orbit stores for an account manager's reply to a notification, beside Productlane's own. */
 export const MAIL_REPLY_EVENT = 'mail.reply';
+/** An email between an account manager and a client that left the support mailbox out. */
+export const MAIL_MISSED_EVENT = 'mail.missed';
 const REPLY_TAG = /\[ref:([0-9a-f-]{36})\]/i;
 const STATS_WINDOW_DAYS = 90;
 const MS_PER_HOUR = 60 * 60 * 1000;
@@ -599,6 +601,111 @@ export function buildClientReplyMime(input: {
     '',
     body,
   ].join('\r\n');
+}
+
+/** An email in an account manager's mailbox, as Orbit reads it to find emails that skipped support. */
+export interface MailboxEmail {
+  internetMessageId: string;
+  from: string;
+  fromName?: string;
+  to: string[];
+  cc: string[];
+  subject: string;
+  /** Only the new part of the email, without the quoted history. */
+  html: string;
+  sentAt: string;
+  inReplyTo?: string;
+  references: string[];
+}
+
+function addresses(recipients: unknown): string[] {
+  return (Array.isArray(recipients) ? recipients : [])
+    .map(recipient => asString(asObject(asObject(recipient).emailAddress).address)?.toLowerCase())
+    .filter((address): address is string => !!address);
+}
+
+/** Reads a Graph `message`; null when it has no sender, id or text. */
+export function parseMailboxEmail(message: unknown): MailboxEmail | null {
+  const item = asObject(message);
+  const sender = asObject(asObject(item.from).emailAddress);
+  const from = asString(sender.address)?.toLowerCase();
+  const internetMessageId = asString(item.internetMessageId);
+  const html = asString(asObject(item.uniqueBody).content);
+  if (!from || !internetMessageId || !html) return null;
+  const headers = Array.isArray(item.internetMessageHeaders) ? item.internetMessageHeaders.map(asObject) : [];
+  const header = (name: string) => asString(headers.find(entry => asString(entry.name)?.toLowerCase() === name)?.value);
+  return {
+    internetMessageId,
+    from,
+    fromName: asString(sender.name),
+    to: addresses(item.toRecipients),
+    cc: addresses(item.ccRecipients),
+    subject: asString(item.subject) || '',
+    html,
+    sentAt: asString(item.sentDateTime) || asString(item.receivedDateTime) || new Date().toISOString(),
+    inReplyTo: header('in-reply-to'),
+    references: (header('references') || '').split(/\s+/).filter(Boolean),
+  };
+}
+
+/** Who wrote an email that skipped support: the client, to the manager, or the manager, to the client. */
+export type MissedEmailSide = 'client' | 'manager';
+
+export interface MissedEmail extends MailboxEmail {
+  side: MissedEmailSide;
+  /** The account manager whose mailbox it is in. */
+  mailbox: string;
+  threadId: string;
+}
+
+/**
+ * Whether an email in an account manager's mailbox skipped the support mailbox, and the addresses on
+ * the client's side it was between. Null when support was on it, so Productlane already has it.
+ */
+export function missedEmailSide(
+  email: MailboxEmail,
+  mailbox: string,
+  supportMailbox: string
+): { side: MissedEmailSide; counterparts: string[] } | null {
+  const support = supportMailbox.toLowerCase();
+  const owner = mailbox.toLowerCase();
+  if ([email.from, ...email.to, ...email.cc].includes(support)) return null;
+  if (email.from === owner) {
+    const counterparts = [...email.to, ...email.cc].filter(address => address !== owner);
+    return counterparts.length ? { side: 'manager', counterparts } : null;
+  }
+  if (![...email.to, ...email.cc].includes(owner)) return null;
+  return { side: 'client', counterparts: [email.from] };
+}
+
+/** The client's email thread an email belongs to: same contact, same subject, the latest one. */
+export function missedEmailThread(email: MailboxEmail, counterparts: string[], threads: SupportThread[]): SupportThread | null {
+  const wanted = baseSubject(email.subject);
+  const matches = threads
+    .filter(thread => thread.channel === EMAIL_CHANNEL && counterparts.includes(thread.contact_email.toLowerCase()))
+    .filter(thread => baseSubject(thread.subject) === wanted)
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
+  return matches[0] ?? null;
+}
+
+/**
+ * A copy of an account manager's email to the client, sent as the manager to the support mailbox
+ * only. It keeps the email's threading headers, so Productlane adds it to the client's thread under
+ * the manager's name; the client does not get it again.
+ */
+export function buildManagerCopyMime(email: MissedEmail, supportMailbox: string): string {
+  const references = [...email.references];
+  if (email.inReplyTo && !references.includes(email.inReplyTo)) references.push(email.inReplyTo);
+  const body = Buffer.from(email.html, 'utf8').toString('base64').replace(/(.{76})/g, '$1\r\n');
+  const lines = [
+    `From: ${mimeAddress(email.from, email.fromName)}`,
+    `To: ${supportMailbox}`,
+    `Subject: ${mimeWord(email.subject)}`,
+  ];
+  if (email.inReplyTo) lines.push(`In-Reply-To: ${email.inReplyTo}`);
+  if (references.length) lines.push(`References: ${references.join(' ')}`);
+  lines.push('MIME-Version: 1.0', 'Content-Type: text/html; charset=utf-8', 'Content-Transfer-Encoding: base64', '', body);
+  return lines.join('\r\n');
 }
 
 export interface MailReplyOutcome {

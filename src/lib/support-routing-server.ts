@@ -1,11 +1,21 @@
 import { SupabaseClient } from '@supabase/supabase-js';
 import { getVaultSecret, setVaultSecret } from '@/lib/integrations/server';
-import { graphCreateSubscription, graphGetMessage, graphMessagesFrom, graphRenewSubscription, graphSendMail, graphSendMime } from '@/lib/integrations/outlook';
+import {
+  graphCreateSubscription,
+  graphDeleteSubscription,
+  graphGetMailboxMessage,
+  graphGetMessage,
+  graphMessagesFrom,
+  graphRenewSubscription,
+  graphSendMail,
+  graphSendMime,
+} from '@/lib/integrations/outlook';
 import { randomBytes } from 'node:crypto';
 import { getAttioKey } from '@/lib/integrations/attio';
 import {
   applyMailReply,
   buildClientReplyMime,
+  buildManagerCopyMime,
   EMAIL_CHANNEL,
   latestClientEmail,
   replyWithAuthor,
@@ -17,8 +27,12 @@ import {
   CrmEmail,
   emailDomain,
   firstManagerReplyAt,
+  MAIL_MISSED_EVENT,
   MAIL_REPLY_EVENT,
   MailReply,
+  MissedEmail,
+  missedEmailSide,
+  missedEmailThread,
   NotificationKind,
   parseProductlaneEvent,
   parseTimeline,
@@ -27,6 +41,7 @@ import {
   messageText,
   needsMessageAuthor,
   needsTimeline,
+  parseMailboxEmail,
   parseMailReply,
   readTimeline,
   SupportThread,
@@ -456,6 +471,34 @@ async function emailClientAsManager(config: SupportRoutingConfig, thread: Suppor
   return null;
 }
 
+/**
+ * Adds an email that skipped the support mailbox to its Productlane thread. A client's email is
+ * recorded as the contact's message, which Productlane does not send anywhere; an account manager's
+ * email reaches the thread as a copy sent as them to the support mailbox.
+ */
+async function recordMissedEmail(
+  config: SupportRoutingConfig,
+  stored: StoredEvent,
+  current: SupportThread | null,
+  members: MemberLookups
+): Promise<string> {
+  const email = (stored.payload as { data: MissedEmail }).data;
+  if (!current) throw new ThreadNotStoredError(email.threadId);
+  const client = current.attio_company_id ? await getClientAccount(config, current.attio_company_id, await members.attio()) : null;
+  const allowed = [...(client?.managerEmails ?? []), current.assignee_email]
+    .filter((address): address is string => !!address)
+    .map(address => address.toLowerCase());
+  if (!allowed.includes(email.mailbox)) return `skipped: ${email.mailbox} is not an account manager or the assignee of this client`;
+
+  if (email.side === 'client') {
+    await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: email.html, author: 'contact' });
+    return `processed: client email to ${email.mailbox} added to the thread`;
+  }
+  const sent = await graphSendMime(email.mailbox, buildManagerCopyMime(email, config.supportMailbox));
+  if (!sent.ok) throw new Error(`Could not copy ${email.mailbox}'s email to ${config.supportMailbox}: HTTP ${sent.status} ${sent.code ?? ''}`);
+  return `processed: ${email.mailbox}'s email to the client copied to ${config.supportMailbox}`;
+}
+
 interface MemberLookups {
   attio: () => Promise<Map<string, string>>;
   productlane: () => Promise<WorkspaceMember[]>;
@@ -470,6 +513,7 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
   const current = currentRow as SupportThread | null;
 
   if (event.type === MAIL_REPLY_EVENT) return postMailReply(admin, config, stored, current, members);
+  if (event.type === MAIL_MISSED_EVENT) return recordMissedEmail(config, stored, current, members);
 
   if (event.type === 'thread.deleted') {
     await skipThreadEvents(admin, event.threadId);
@@ -822,6 +866,145 @@ export async function handleReplyNotification(admin: SupabaseClient, body: unkno
     );
     if (error) throw new Error(`Could not store reply ${messageId}: ${error.message}`);
     threadIds.add(reply.threadId);
+  }
+  if (threadIds.size) await processThreadEvents(admin, [...threadIds]);
+}
+
+/** Account manager mailbox subscriptions, by Graph subscription id. */
+type MailboxWatches = Record<string, { mailbox: string; folder: string; expiresAt: string }>;
+
+const MAILBOX_WATCH_KEY = 'mailbox_watch_subscriptions';
+const WATCHED_FOLDERS = ['Inbox', 'SentItems'];
+
+async function readMailboxWatches(admin: SupabaseClient): Promise<MailboxWatches> {
+  const { data, error } = await admin.from('integration_settings').select('value').eq('provider', 'productlane').eq('key', MAILBOX_WATCH_KEY).maybeSingle();
+  if (error) throw new Error(`Could not read the mailbox subscriptions: ${error.message}`);
+  if (!data?.value) return {};
+  return JSON.parse(String(data.value)) as MailboxWatches;
+}
+
+/** Every account manager of a client Orbit has seen a thread from. */
+async function accountManagerMailboxes(admin: SupabaseClient, config: SupportRoutingConfig): Promise<Set<string>> {
+  const { data, error } = await admin.from('productlane_threads').select('attio_company_id').not('attio_company_id', 'is', null);
+  if (error) throw new Error(`Could not list the mapped clients: ${error.message}`);
+  const companyIds = new Set((data || []).map(row => row.attio_company_id as string));
+  const members = await workspaceMemberEmails(config);
+  const mailboxes = new Set<string>();
+  for (const companyId of companyIds) {
+    const client = await getClientAccount(config, companyId, members);
+    client.managerEmails.forEach(email => mailboxes.add(email.toLowerCase()));
+  }
+  return mailboxes;
+}
+
+/**
+ * Keeps Graph subscriptions on new mail in every account manager's Inbox and Sent Items, so emails
+ * between a manager and a client that leave the support mailbox out still reach the thread. Run by
+ * the nightly job: it renews subscriptions before they lapse, adds new managers and drops old ones.
+ */
+export async function ensureMailboxWatch(admin: SupabaseClient): Promise<string> {
+  const config = await loadSupportRoutingConfig(admin);
+  if (!config.supportMailbox) return 'skipped: no support mailbox';
+  const notificationUrl = `${(process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')}/api/v1/webhooks/productlane-mailboxes`;
+  if (!notificationUrl.startsWith('https://')) return 'skipped: NEXT_PUBLIC_APP_URL is not a public https:// address';
+
+  const wanted = await accountManagerMailboxes(admin, config);
+  const watches = await readMailboxWatches(admin);
+  const kept: MailboxWatches = {};
+  const counts = { created: 0, renewed: 0, removed: 0, failed: 0 };
+  const expirationDateTime = new Date(Date.now() + REPLY_SUBSCRIPTION_DAYS * DAY_MS).toISOString();
+  const clientState = await replyClientState(admin);
+
+  for (const [id, watch] of Object.entries(watches)) {
+    if (wanted.has(watch.mailbox)) continue;
+    const removed = await graphDeleteSubscription(id);
+    if (!removed.ok && removed.status !== 404) console.warn('productlane mailbox watch: could not remove', watch.mailbox, watch.folder, removed.status, removed.code);
+    counts.removed += 1;
+  }
+
+  for (const mailbox of wanted) {
+    for (const folder of WATCHED_FOLDERS) {
+      const existing = Object.entries(watches).find(([, watch]) => watch.mailbox === mailbox && watch.folder === folder);
+      if (existing) {
+        const [id, watch] = existing;
+        if (Date.parse(watch.expiresAt) - Date.now() > REPLY_RENEW_WITHIN_MS) {
+          kept[id] = watch;
+          continue;
+        }
+        const renewed = await graphRenewSubscription(id, expirationDateTime);
+        if (renewed.ok) {
+          kept[id] = { ...watch, expiresAt: String(renewed.event?.expirationDateTime || expirationDateTime) };
+          counts.renewed += 1;
+          continue;
+        }
+      }
+      const created = await graphCreateSubscription({
+        changeType: 'created',
+        resource: `/users/${mailbox}/mailFolders('${folder}')/messages`,
+        notificationUrl,
+        clientState,
+        expirationDateTime,
+      });
+      if (!created.ok) {
+        console.error('productlane mailbox watch: could not subscribe', mailbox, folder, created.status, created.code, created.message);
+        counts.failed += 1;
+        continue;
+      }
+      kept[String(created.event?.id)] = { mailbox, folder, expiresAt: String(created.event?.expirationDateTime || expirationDateTime) };
+      counts.created += 1;
+    }
+  }
+
+  await saveSettings(admin, { [MAILBOX_WATCH_KEY]: JSON.stringify(kept) });
+  return `${wanted.size} mailboxes: ${counts.created} created, ${counts.renewed} renewed, ${counts.removed} removed, ${counts.failed} failed`;
+}
+
+/**
+ * Handles a Graph notification for an account manager's mailbox: an email between the manager and the
+ * contact of an email thread that left the support mailbox out is stored as a `mail.missed` event of
+ * that thread, then the thread's events are processed. Everything else is ignored without being stored.
+ */
+export async function handleMailboxNotification(admin: SupabaseClient, body: unknown): Promise<void> {
+  const value = (body as { value?: unknown } | null)?.value;
+  if (!Array.isArray(value) || !value.length) return;
+  const clientState = await getVaultSecret(admin, REPLY_CLIENT_STATE_NAME);
+  if (!clientState) return;
+  const watches = await readMailboxWatches(admin);
+  const notifications = value.filter(entry => entry?.clientState === clientState && typeof entry?.resourceData?.id === 'string' && watches[entry?.subscriptionId]);
+  if (!notifications.length) return;
+
+  const config = await loadSupportRoutingConfig(admin);
+  const threadIds = new Set<string>();
+  for (const notification of notifications) {
+    const mailbox = watches[notification.subscriptionId].mailbox;
+    const messageId = notification.resourceData.id as string;
+    const fetched = await graphGetMailboxMessage(mailbox, messageId);
+    if (!fetched.ok) {
+      console.error('productlane mailbox watch: could not read message', mailbox, messageId, fetched.status, fetched.code);
+      continue;
+    }
+    const email = parseMailboxEmail(fetched.event);
+    if (!email) continue;
+    const side = missedEmailSide(email, mailbox, config.supportMailbox);
+    if (!side) continue;
+    const { data, error } = await admin.from('productlane_threads').select('*').eq('channel', 'email').in('contact_email', side.counterparts);
+    if (error) throw new Error(`Could not find the thread of ${messageId}: ${error.message}`);
+    const thread = missedEmailThread(email, side.counterparts, (data || []) as SupportThread[]);
+    if (!thread) continue;
+
+    const missed: MissedEmail = { ...email, side: side.side, mailbox, threadId: thread.thread_id };
+    const { error: storeError } = await admin.from('productlane_events').upsert(
+      {
+        event_id: `mail-missed-${email.internetMessageId}`,
+        event_type: MAIL_MISSED_EVENT,
+        thread_id: thread.thread_id,
+        payload: { type: MAIL_MISSED_EVENT, created_at: email.sentAt, data: { thread_id: thread.thread_id, ...missed } },
+      },
+      { onConflict: 'event_id', ignoreDuplicates: true }
+    );
+    if (storeError) throw new Error(`Could not store email ${messageId}: ${storeError.message}`);
+    console.info('productlane mailbox watch: email skipped support', thread.thread_id, side.side, mailbox);
+    threadIds.add(thread.thread_id);
   }
   if (threadIds.size) await processThreadEvents(admin, [...threadIds]);
 }

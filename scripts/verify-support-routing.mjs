@@ -12,12 +12,16 @@ import {
   applyMailReply,
   applyProductlaneEvent,
   buildClientReplyMime,
+  buildManagerCopyMime,
   buildNotificationMessage,
   companySupportStats,
   firstManagerReplyAt,
   latestClientEmail,
   messageAuthor,
+  missedEmailSide,
+  missedEmailThread,
   needsTimeline,
+  parseMailboxEmail,
   parseMailReply,
   parseTimeline,
   productlaneLinkToSet,
@@ -308,6 +312,59 @@ assert(
   replyWithAuthor({ ...mailReply, fromName: 'Maria <AM>' }).startsWith('<p><strong>Maria &lt;AM&gt;, StellarBlue:</strong></p>')
     && replyWithAuthor(mailReply).includes('am2@stellarblue.example, StellarBlue:'),
   'A reply posted through Productlane opens with the name of the account manager who wrote it'
+);
+
+// ---------- Emails between an account manager and the client that skip support ----------
+const mailboxMessage = (overrides = {}) => ({
+  internetMessageId: '<client-plain-reply@acme.example>',
+  subject: 'RE: Prices missing',
+  from: { emailAddress: { address: 'Client@acme.example', name: 'Client' } },
+  toRecipients: [{ emailAddress: { address: 'am2@stellarblue.example' } }],
+  ccRecipients: [],
+  uniqueBody: { content: '<p>Ah ok, thanks</p>' },
+  sentDateTime: '2026-12-04T10:48:00Z',
+  internetMessageHeaders: [
+    { name: 'In-Reply-To', value: '<am-direct@stellarblue.example>' },
+    { name: 'References', value: '<first@acme.example> <am-direct@stellarblue.example>' },
+  ],
+  ...overrides,
+});
+const emailThread = { ...handoff.thread, thread_id: 'th-email', channel: 'email', contact_email: 'client@acme.example', subject: 'Prices missing' };
+const otherThread = { ...emailThread, thread_id: 'th-other', subject: 'Invoice question' };
+const clientPlainReply = parseMailboxEmail(mailboxMessage());
+assert(
+  JSON.stringify(missedEmailSide(clientPlainReply, 'am2@stellarblue.example', 'support@stellarblue.example')) === JSON.stringify({ side: 'client', counterparts: ['client@acme.example'] })
+    && missedEmailThread(clientPlainReply, ['client@acme.example'], [otherThread, emailThread])?.thread_id === 'th-email',
+  'A client\'s plain reply to an account manager is caught and belongs to the thread with its subject'
+);
+assert(
+  missedEmailSide(parseMailboxEmail(mailboxMessage({ ccRecipients: [{ emailAddress: { address: 'support@stellarblue.example' } }] })), 'am2@stellarblue.example', 'support@stellarblue.example') === null
+    && missedEmailSide(parseMailboxEmail(mailboxMessage({ from: { emailAddress: { address: 'support@stellarblue.example' } } })), 'am2@stellarblue.example', 'support@stellarblue.example') === null,
+  'An email with support on it, or Orbit\'s own notification, is not copied again'
+);
+assert(
+  missedEmailThread(parseMailboxEmail(mailboxMessage({ subject: 'Lunch on Friday?' })), ['client@acme.example'], [emailThread]) === null
+    && missedEmailThread(clientPlainReply, ['client@acme.example'], [{ ...emailThread, channel: 'live_chat' }]) === null,
+  'Other emails with the client, and chat threads, are left alone'
+);
+const managerDirect = parseMailboxEmail(mailboxMessage({
+  internetMessageId: '<am-again@stellarblue.example>',
+  from: { emailAddress: { address: 'am2@stellarblue.example', name: 'Account Manager' } },
+  toRecipients: [{ emailAddress: { address: 'client@acme.example' } }],
+  internetMessageHeaders: [
+    { name: 'In-Reply-To', value: '<client-plain-reply@acme.example>' },
+    { name: 'References', value: '<first@acme.example> <am-direct@stellarblue.example>' },
+  ],
+}));
+const managerSide = missedEmailSide(managerDirect, 'am2@stellarblue.example', 'support@stellarblue.example');
+assert(managerSide?.side === 'manager' && managerSide.counterparts.join() === 'client@acme.example', 'An account manager\'s email to the client without support is caught');
+const copy = buildManagerCopyMime({ ...managerDirect, side: 'manager', mailbox: 'am2@stellarblue.example', threadId: 'th-email' }, 'support@stellarblue.example');
+assert(
+  copy.includes('From: Account Manager <am2@stellarblue.example>')
+    && copy.includes('To: support@stellarblue.example\r\n')
+    && !copy.includes('client@acme.example')
+    && copy.includes('References: <first@acme.example> <am-direct@stellarblue.example> <client-plain-reply@acme.example>'),
+  'The copy goes to support only, as the account manager, and keeps the email chain so Productlane threads it'
 );
 
 // ---------- First response from Attio (nightly fallback) ----------
