@@ -15,8 +15,6 @@ import {
   companySupportStats,
   firstManagerReplyAt,
   messageAuthor,
-  MANAGERS_CC_HTML,
-  needsManagersCc,
   needsTimeline,
   parseMailReply,
   parseTimeline,
@@ -254,14 +252,6 @@ assert(
   !applyMailReply(parseMailReply(graphReply({ internetMessageHeaders: [{ name: 'Auto-Submitted', value: 'auto-replied' }] })), waitingThread, accountManagers).post,
   'An out-of-office reply is never posted to the client'
 );
-
-// ---------- Account managers on CC of email threads ----------
-const ccPost = { type: 'email', direction: 'outbound', user_id: 'u-1', text: MANAGERS_CC_HTML, created_at: '2026-12-04T09:00:05.000Z' };
-assert(needsManagersCc('action_needed', email.thread, []), 'A new email thread puts the account managers on CC of the client\'s email chain');
-assert(!needsManagersCc('action_needed', email.thread, [ccPost]), 'A retry does not put them on CC twice');
-assert(needsManagersCc('action_needed', { ...email.thread, handed_off_at: '2026-12-05T09:00:00.000Z' }, [ccPost]), 'A later handoff of the same thread puts them on CC again');
-assert(!needsManagersCc('action_needed', handoff.thread, []), 'A live chat thread has no email chain to copy them on');
-assert(messageAuthor(ccPost, team).type === 'system', 'Orbit\'s CC message never counts as a person\'s first response');
 
 // ---------- First response from Attio (nightly fallback) ----------
 const managers = ['am1@stellarblue.example', 'am2@stellarblue.example'];

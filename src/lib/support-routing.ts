@@ -25,13 +25,6 @@ const MAX_MESSAGE_CHARS = 2000;
 /** Event type Orbit stores for an account manager's reply to a notification, beside Productlane's own. */
 export const MAIL_REPLY_EVENT = 'mail.reply';
 const REPLY_TAG = /\[ref:([0-9a-f-]{36})\]/i;
-/** Recognises the message Orbit posts to put the account managers on CC of an email thread. */
-const MANAGERS_CC_MARKER = 'Your account managers are copied on this email';
-/**
- * Posted into an email thread at handoff, with the account managers on CC: they then hold the client's
- * email chain, and a Reply all from their own Outlook joins the thread under their name.
- */
-export const MANAGERS_CC_HTML = `<p>Hello,</p><p>Thank you for your message. ${MANAGERS_CC_MARKER} and will reply to you here.</p><p>StellarBlue Support</p>`;
 const STATS_WINDOW_DAYS = 90;
 const MS_PER_HOUR = 60 * 60 * 1000;
 
@@ -135,7 +128,6 @@ export interface MessageAuthor {
  */
 export function messageAuthor(message: unknown, members: WorkspaceMember[]): MessageAuthor {
   const item = asObject(message);
-  if (messageText(message).includes(MANAGERS_CC_MARKER)) return { type: 'system', name: 'Orbit' };
   const member = members.find(candidate => candidate.id === asString(item.user_id));
   if (item.type === 'live_chat') {
     if (item.role === 'ai') return { type: 'ai', name: 'Productlane Agent' };
@@ -393,21 +385,6 @@ export function threadIdFromSubject(subject: string): string | null {
   return REPLY_TAG.exec(subject)?.[1]?.toLowerCase() ?? null;
 }
 
-/** Who hears about a thread: its client's account managers, and its assignee when that is someone else. */
-export function notificationRecipients(managerEmails: string[], thread: SupportThread): string[] {
-  const managers = managerEmails.map(email => email.toLowerCase());
-  const assignee = thread.assignee_email?.toLowerCase();
-  return assignee && !managers.includes(assignee) ? [...managers, assignee] : managers;
-}
-
-/** Whether to put the account managers on CC of an email thread: once per handoff, checked against the thread's messages. */
-export function needsManagersCc(kind: NotificationKind, thread: SupportThread, messages: unknown[]): boolean {
-  if (kind !== 'action_needed' || thread.channel !== 'email' || !thread.handed_off_at) return false;
-  const since = Date.parse(thread.handed_off_at);
-  return !messages.some(message => messageText(message).includes(MANAGERS_CC_MARKER)
-    && Date.parse(asString(asObject(message).created_at) || '') >= since);
-}
-
 /**
  * Microsoft Graph `message` for the account managers. With a reply mailbox, Reply-To is that mailbox:
  * Orbit posts the reply into the thread. Without one, Reply-To is the account managers only, so a
@@ -416,7 +393,8 @@ export function needsManagersCc(kind: NotificationKind, thread: SupportThread, m
 export function buildNotificationMessage(input: NotificationInput) {
   const { kind, thread, clientName, managerEmails, conversation, threadUrl, supportMailbox, replyMailbox } = input;
   const managers = managerEmails.map(email => email.toLowerCase());
-  const recipients = notificationRecipients(managerEmails, thread);
+  const assignee = thread.assignee_email?.toLowerCase();
+  const recipients = assignee && !managers.includes(assignee) ? [...managers, assignee] : managers;
 
   const label = kind === 'action_needed' ? 'Action needed' : 'Resolved by the Agent, no action needed';
   const subject = `Fwd: [${label}] ${clientName}: ${thread.subject}${replyMailbox ? ` ${replyTag(thread.thread_id)}` : ''}`;
@@ -424,9 +402,7 @@ export function buildNotificationMessage(input: NotificationInput) {
 
   let intro = '<p>The Productlane Agent resolved this thread. No action is needed.</p>';
   let replyLine = '';
-  if (kind === 'action_needed' && thread.channel === 'email') {
-    intro = '<p>This Productlane thread needs a person. You are on CC of an email to the client from the support address: Reply all to that email, and your reply joins the thread under your name.</p>';
-  } else if (kind === 'action_needed' && replyMailbox) {
+  if (kind === 'action_needed' && replyMailbox) {
     intro = '<p>This Productlane thread needs a person. Reply to this email: Orbit adds your reply to the thread, and the client gets it from the support address. Keep the [ref:…] tag in the subject.</p>';
   } else if (kind === 'action_needed') {
     intro = '<p>This Productlane thread needs a person. Reply to the client from your own Outlook and keep the support address on CC.</p>';

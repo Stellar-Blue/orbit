@@ -20,12 +20,9 @@ import {
   parseTimeline,
   productlaneLinkToSet,
   messageAuthor,
-  MANAGERS_CC_HTML,
   messageText,
   needsMessageAuthor,
-  needsManagersCc,
   needsTimeline,
-  notificationRecipients,
   parseMailReply,
   readTimeline,
   SupportThread,
@@ -367,7 +364,8 @@ async function finishEvent(admin: SupabaseClient, eventId: string, status: 'proc
   if (error) console.error('productlane event result not saved', eventId, error.message);
 }
 
-function conversationOf(messages: unknown[], members: WorkspaceMember[]): ConversationMessage[] {
+async function conversationOf(config: SupportRoutingConfig, threadId: string, members: WorkspaceMember[]): Promise<ConversationMessage[]> {
+  const messages = await threadMessages(config, threadId);
   return messages
     .map(message => ({ author: messageAuthor(message, members), text: messageText(message), at: String((message as { created_at?: string }).created_at ?? '') }))
     .filter(message => message.author.type !== 'system' && message.text)
@@ -381,12 +379,7 @@ async function notifyAccountManagers(
   thread: SupportThread,
   client: ClientAccount
 ): Promise<void> {
-  const messages = await threadMessages(config, thread.thread_id);
-  if (needsManagersCc(kind, thread, messages)) {
-    const cc = notificationRecipients(client.managerEmails, thread).map(email => ({ email }));
-    await productlane(config, `/threads/${encodeURIComponent(thread.thread_id)}/messages`, { content: MANAGERS_CC_HTML, cc });
-  }
-  const conversation = conversationOf(messages, members);
+  const conversation = await conversationOf(config, thread.thread_id, members);
   const message = buildNotificationMessage({
     kind,
     thread,
