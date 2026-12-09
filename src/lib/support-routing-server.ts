@@ -534,42 +534,80 @@ export async function processThreadEvents(admin: SupabaseClient, threadIds: stri
 
   await recoverMissingThreads(admin, config, threadIds);
 
-  const { data, error } = await admin
-    .from('productlane_events')
-    .select('event_id, event_type')
-    .in('thread_id', threadIds)
-    .in('status', ['pending', 'failed', 'processing'])
-    .lt('attempts', MAX_EVENT_ATTEMPTS)
-    .order('received_at');
-  if (error) throw new Error(`Could not list Productlane events: ${error.message}`);
-
-  // Productlane may deliver a thread's events out of order; the others need the stored thread.
-  const ordered = [...(data || [])].sort((a, b) => Number(b.event_type === 'thread.created') - Number(a.event_type === 'thread.created'));
-  for (const { event_id: eventId } of ordered) {
-    const stored = await claimEvent(admin, eventId as string);
-    if (!stored) continue;
-    try {
-      const result = await processEvent(admin, config, stored, members);
-      const status = result.startsWith('skipped') ? 'skipped' : 'processed';
-      summary[status] += 1;
-      console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, result);
-      await finishEvent(admin, stored.event_id, status, result);
-    } catch (failure) {
-      if (failure instanceof ProductlaneNotFoundError) {
-        summary.skipped += 1;
-        console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, THREAD_GONE);
-        await skipThreadEvents(admin, stored.thread_id);
-        continue;
+  for (const threadId of threadIds) {
+    const tried = new Set<string>();
+    // A run that finds the lock taken leaves its events to the holder, which lists again before it stops.
+    while (await lockThread(admin, threadId)) {
+      try {
+        let batch = await waitingEvents(admin, threadId, tried);
+        while (batch.length) {
+          for (const eventId of batch) {
+            tried.add(eventId);
+            await runEvent(admin, config, eventId, members, summary);
+          }
+          batch = await waitingEvents(admin, threadId, tried);
+        }
+      } finally {
+        await unlockThread(admin, threadId);
       }
-      summary.failed += 1;
-      const message = failure instanceof Error ? failure.message : String(failure);
-      const giveUp = stored.attempts >= MAX_EVENT_ATTEMPTS && !(failure instanceof ThreadNotStoredError);
-      const log = giveUp ? console.error : console.warn;
-      log('productlane event failed', stored.event_id, stored.event_type, stored.thread_id, `attempt ${stored.attempts}`, message);
-      await finishEvent(admin, stored.event_id, 'failed', message);
+      // An event stored after the last listing, by a run that found the lock taken, needs another pass.
+      if (!(await waitingEvents(admin, threadId, tried)).length) break;
     }
   }
   return summary;
+}
+
+async function lockThread(admin: SupabaseClient, threadId: string): Promise<boolean> {
+  const { data, error } = await admin.rpc('productlane_try_lock_thread', { p_thread_id: threadId, p_stale_seconds: STALE_CLAIM_MS / 1000 });
+  if (error) throw new Error(`Could not lock thread ${threadId}: ${error.message}`);
+  return data === true;
+}
+
+async function unlockThread(admin: SupabaseClient, threadId: string): Promise<void> {
+  const { error } = await admin.from('productlane_thread_locks').delete().eq('thread_id', threadId);
+  if (error) console.error('productlane thread unlock failed', threadId, error.message);
+}
+
+/** The thread's events still to process, thread.created first, leaving out those this run already tried. */
+async function waitingEvents(admin: SupabaseClient, threadId: string, tried: Set<string>): Promise<string[]> {
+  const { data, error } = await admin
+    .from('productlane_events')
+    .select('event_id, event_type')
+    .eq('thread_id', threadId)
+    .in('status', ['pending', 'failed', 'processing'])
+    .lt('attempts', MAX_EVENT_ATTEMPTS)
+    .order('received_at');
+  if (error) throw new Error(`Could not list the events of thread ${threadId}: ${error.message}`);
+  // Productlane may deliver a thread's events out of order; the others need the stored thread.
+  return (data || [])
+    .filter(row => !tried.has(row.event_id as string))
+    .sort((a, b) => Number(b.event_type === 'thread.created') - Number(a.event_type === 'thread.created'))
+    .map(row => row.event_id as string);
+}
+
+async function runEvent(admin: SupabaseClient, config: SupportRoutingConfig, eventId: string, members: MemberLookups, summary: EventRunSummary): Promise<void> {
+  const stored = await claimEvent(admin, eventId);
+  if (!stored) return;
+  try {
+    const result = await processEvent(admin, config, stored, members);
+    const status = result.startsWith('skipped') ? 'skipped' : 'processed';
+    summary[status] += 1;
+    console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, result);
+    await finishEvent(admin, stored.event_id, status, result);
+  } catch (failure) {
+    if (failure instanceof ProductlaneNotFoundError) {
+      summary.skipped += 1;
+      console.info('productlane event', stored.event_id, stored.event_type, stored.thread_id, THREAD_GONE);
+      await skipThreadEvents(admin, stored.thread_id);
+      return;
+    }
+    summary.failed += 1;
+    const message = failure instanceof Error ? failure.message : String(failure);
+    const giveUp = stored.attempts >= MAX_EVENT_ATTEMPTS && !(failure instanceof ThreadNotStoredError);
+    const log = giveUp ? console.error : console.warn;
+    log('productlane event failed', stored.event_id, stored.event_type, stored.thread_id, `attempt ${stored.attempts}`, message);
+    await finishEvent(admin, stored.event_id, 'failed', message);
+  }
 }
 
 /** Threads with events still waiting, for the nightly retry. */
