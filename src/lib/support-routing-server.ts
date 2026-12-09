@@ -431,8 +431,15 @@ async function postMailReply(
     if (!notSent) return `processed: reply from ${reply.from} emailed to the client from their mailbox`;
     console.warn('productlane reply: could not email as the account manager, posting to Productlane instead', current.thread_id, reply.from, notSent);
   }
-  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: replyWithAuthor(reply) });
+  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: replyWithAuthor(reply, await profilePhotoUrl(admin, reply.from)) });
   return `processed: reply from ${reply.from} posted to Productlane`;
+}
+
+/** The Orbit profile picture of a teammate, or null; a missing picture never stops the reply. */
+async function profilePhotoUrl(admin: SupabaseClient, email: string): Promise<string | null> {
+  const { data, error } = await admin.from('profiles').select('photo_url').ilike('work_email', email).maybeSingle();
+  if (error) console.warn('productlane reply: could not read the profile picture', email, error.message);
+  return (data?.photo_url as string | null | undefined) ?? null;
 }
 
 /** How far before a thread's creation the client's first email may have arrived in the support mailbox. */
