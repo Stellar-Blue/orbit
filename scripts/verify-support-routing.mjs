@@ -9,12 +9,14 @@
 
 import { createHmac } from 'node:crypto';
 import {
+  applyMailReply,
   applyProductlaneEvent,
   buildNotificationMessage,
   companySupportStats,
   firstManagerReplyAt,
   messageAuthor,
   needsTimeline,
+  parseMailReply,
   parseTimeline,
   productlaneLinkToSet,
   readTimeline,
@@ -192,6 +194,7 @@ const notification = buildNotificationMessage({
   conversation: [{ author: 'Client', text: '<script>x</script>', at: created }],
   threadUrl: 'https://pl.example/threads/th-1',
   supportMailbox: 'support@stellarblue.example',
+  replyMailbox: '',
 });
 const to = notification.toRecipients.map(r => r.emailAddress.address);
 const replyTo = notification.replyTo.map(r => r.emailAddress.address);
@@ -204,6 +207,50 @@ assert(
 assert(
   notification.body.content.includes('mailto:client@acme.example?cc=support%40stellarblue.example') && !notification.body.content.includes('<script>'),
   'The reply link puts the client in To and support in CC, and client text is escaped'
+);
+
+// ---------- Replies by email through the reply mailbox ----------
+const viaReplyMailbox = buildNotificationMessage({
+  kind: 'action_needed',
+  thread: handoff.thread,
+  clientName: 'Acme',
+  managerEmails: ['am1@stellarblue.example', 'am2@stellarblue.example'],
+  conversation: [],
+  threadUrl: 'https://pl.example/threads/th-1',
+  supportMailbox: 'support@stellarblue.example',
+  replyMailbox: 'replies@stellarblue.example',
+});
+assert(
+  viaReplyMailbox.replyTo.map(r => r.emailAddress.address).join() === 'replies@stellarblue.example' && viaReplyMailbox.subject.endsWith('[ref:th-1]'),
+  'With a reply mailbox, a reply to the notification goes to that mailbox only and its subject names the thread'
+);
+const graphReply = (overrides = {}) => ({
+  id: 'msg-1',
+  subject: 'RE: Fwd: [Action needed] Acme: Prices missing [ref:0f4c1a2b-1111-4222-8333-944445555666]',
+  from: { emailAddress: { address: 'AM2@stellarblue.example' } },
+  uniqueBody: { content: '<p>We are on it.</p>' },
+  receivedDateTime: '2026-12-04T09:40:00Z',
+  internetMessageHeaders: [],
+  ...overrides,
+});
+const mailReply = parseMailReply(graphReply());
+assert(mailReply?.threadId === '0f4c1a2b-1111-4222-8333-944445555666' && mailReply.from === 'am2@stellarblue.example', 'A reply names its thread through the [ref:…] tag in the subject');
+assert(parseMailReply(graphReply({ subject: 'RE: something else' })) === null, 'A mail without the tag is ignored');
+const waitingThread = { ...handoff.thread, thread_id: mailReply.threadId };
+const managerOutcome = applyMailReply(mailReply, waitingThread, accountManagers);
+assert(managerOutcome.post && managerOutcome.thread.first_response_at === '2026-12-04T09:40:00Z', 'An account manager\'s emailed reply is posted and is the first response');
+assert(
+  !applyMailReply(parseMailReply(graphReply({ from: { emailAddress: { address: 'someone@outside.example' } } })), waitingThread, accountManagers).post,
+  'A reply from anyone but the account managers or the assignee is never posted to the client'
+);
+const assigneeOutcome = applyMailReply(
+  parseMailReply(graphReply({ from: { emailAddress: { address: 'engineer@stellarblue.example' } } })),
+  { ...waitingThread, assignee_email: 'engineer@stellarblue.example' }, accountManagers
+);
+assert(assigneeOutcome.post && assigneeOutcome.thread.first_response_at === null, 'The assignee may reply, but only an account manager\'s reply is the first response');
+assert(
+  !applyMailReply(parseMailReply(graphReply({ internetMessageHeaders: [{ name: 'Auto-Submitted', value: 'auto-replied' }] })), waitingThread, accountManagers).post,
+  'An out-of-office reply is never posted to the client'
 );
 
 // ---------- First response from Attio (nightly fallback) ----------

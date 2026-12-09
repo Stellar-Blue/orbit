@@ -161,6 +161,13 @@ export async function graphSendMail(mailbox: string, message: Record<string, unk
   return graphRequest('POST', `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/sendMail`, { message, saveToSentItems: true });
 }
 
+/** One message of `mailbox` (application Mail.Read), with only the new part of a reply in `uniqueBody`. */
+export async function graphGetMessage(mailbox: string, messageId: string): Promise<GraphResult> {
+  const select = 'id,subject,from,uniqueBody,receivedDateTime,internetMessageHeaders';
+  const url = `${GRAPH_BASE}/users/${encodeURIComponent(mailbox)}/messages/${encodeURIComponent(messageId)}?$select=${select}`;
+  return graphRequest('GET', url, undefined, undefined, { Prefer: 'outlook.body-content-type="html"' });
+}
+
 export async function graphGetEvent(mailboxEmail: string, eventId: string): Promise<GraphResult> {
   return graphRequest('GET', `${GRAPH_BASE}/users/${encodeURIComponent(mailboxEmail)}/calendar/events/${eventId}`);
 }
@@ -200,6 +207,7 @@ export async function graphCreateSubscription(input: {
   notificationUrl: string;
   clientState: string;
   expirationDateTime: string;
+  changeType?: string;
 }): Promise<GraphResult> {
   return graphRequest('POST', `${GRAPH_BASE}/subscriptions`, { changeType: 'created,updated,deleted', ...input });
 }

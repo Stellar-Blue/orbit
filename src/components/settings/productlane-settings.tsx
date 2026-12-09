@@ -9,10 +9,11 @@ import { LifeBuoy, KeyRound, Eye, EyeOff, Trash2, CheckCircle2, AlertTriangle, R
  * vault and never come back to the browser; the mailbox and link templates are plain settings.
  */
 
-type SettingKey = 'support_mailbox' | 'thread_url_template' | 'company_url_template';
+type SettingKey = 'support_mailbox' | 'reply_mailbox' | 'thread_url_template' | 'company_url_template';
 
 const EMPTY_SETTINGS: Record<SettingKey, string> = {
   support_mailbox: '',
+  reply_mailbox: '',
   thread_url_template: '',
   company_url_template: '',
 };
@@ -23,6 +24,12 @@ const SETTING_FIELDS: Array<{ key: SettingKey; label: string; placeholder: strin
     label: 'Support mailbox',
     placeholder: 'support@stellarblue.eu',
     hint: 'Notifications are sent as this mailbox. Orbit\'s Microsoft Graph app needs Mail.Send on it.',
+  },
+  {
+    key: 'reply_mailbox',
+    label: 'Reply mailbox',
+    placeholder: 'support-replies@stellarblue.eu',
+    hint: 'Optional. Account managers reply to the notification and Orbit posts the reply into the thread. Needs Graph Mail.Read on this mailbox; must not be the support mailbox.',
   },
   {
     key: 'thread_url_template',
@@ -163,7 +170,7 @@ export function ProductlaneSettings() {
     );
   }
 
-  const ready = webhookSecretConfigured && apiKeyConfigured && Object.values(settings).every(value => value.trim());
+  const ready = webhookSecretConfigured && apiKeyConfigured && Object.entries(settings).every(([key, value]) => key === 'reply_mailbox' || value.trim());
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">

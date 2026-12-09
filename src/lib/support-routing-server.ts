@@ -1,8 +1,10 @@
 import { SupabaseClient } from '@supabase/supabase-js';
-import { getVaultSecret } from '@/lib/integrations/server';
-import { graphSendMail } from '@/lib/integrations/outlook';
+import { getVaultSecret, setVaultSecret } from '@/lib/integrations/server';
+import { graphCreateSubscription, graphGetMessage, graphRenewSubscription, graphSendMail } from '@/lib/integrations/outlook';
+import { randomBytes } from 'node:crypto';
 import { getAttioKey } from '@/lib/integrations/attio';
 import {
+  applyMailReply,
   applyProductlaneEvent,
   buildNotificationMessage,
   companySupportStats,
@@ -11,6 +13,8 @@ import {
   CrmEmail,
   emailDomain,
   firstManagerReplyAt,
+  MAIL_REPLY_EVENT,
+  MailReply,
   NotificationKind,
   parseProductlaneEvent,
   parseTimeline,
@@ -19,6 +23,7 @@ import {
   messageText,
   needsMessageAuthor,
   needsTimeline,
+  parseMailReply,
   readTimeline,
   SupportThread,
   ThreadNotStoredError,
@@ -42,8 +47,13 @@ const STALE_CLAIM_MS = 10 * 60 * 1000;
 
 export const WEBHOOK_SECRET_NAME = 'productlane:webhook_secret';
 export const PRODUCTLANE_KEY_NAME = 'productlane:api_key';
+/** Graph echoes this in every reply-mailbox notification; Orbit makes it once and keeps it in the vault. */
+const REPLY_CLIENT_STATE_NAME = 'productlane:reply_client_state';
+const DAY_MS = 86_400_000;
+const REPLY_SUBSCRIPTION_DAYS = 6;
+const REPLY_RENEW_WITHIN_MS = 48 * 3_600_000;
 /** The non-secret settings rows under provider `productlane`, edited in Settings > Integrations. */
-export const PRODUCTLANE_SETTING_KEYS = ['support_mailbox', 'thread_url_template', 'company_url_template'] as const;
+export const PRODUCTLANE_SETTING_KEYS = ['support_mailbox', 'reply_mailbox', 'thread_url_template', 'company_url_template'] as const;
 
 const ACCOUNT_MANAGER_SLUGS = ['account_manager', 'second_account_manager'];
 
@@ -65,6 +75,8 @@ export interface SupportRoutingConfig {
   supportMailbox: string;
   threadUrlTemplate: string;
   companyUrlTemplate: string;
+  /** Optional: without it account managers reply from Outlook with the support address on CC. */
+  replyMailbox: string;
 }
 
 export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<SupportRoutingConfig> {
@@ -81,8 +93,9 @@ export async function loadSupportRoutingConfig(admin: SupabaseClient): Promise<S
     supportMailbox: values.get('support_mailbox') || '',
     threadUrlTemplate: values.get('thread_url_template') || '',
     companyUrlTemplate: values.get('company_url_template') || '',
+    replyMailbox: values.get('reply_mailbox') || '',
   };
-  const missing = Object.entries(config).filter(([, value]) => !value).map(([name]) => name);
+  const missing = Object.entries(config).filter(([name, value]) => !value && name !== 'replyMailbox').map(([name]) => name);
   if (missing.length) throw new Error(`Support routing is not configured: missing ${missing.join(', ')}`);
   return config;
 }
@@ -221,20 +234,26 @@ export async function syncCompany(admin: SupabaseClient, config: SupportRoutingC
 
 // ---------- Productlane ----------
 
-async function productlane(config: SupportRoutingConfig, path: string): Promise<Record<string, unknown>> {
+async function productlane(config: SupportRoutingConfig, path: string, body?: unknown): Promise<Record<string, unknown>> {
+  const method = body === undefined ? 'GET' : 'POST';
   const response = await fetch(`${PRODUCTLANE_API}${path}`, {
-    headers: { Authorization: `Bearer ${config.productlaneKey}`, Accept: 'application/json' },
+    method,
+    headers: { Authorization: `Bearer ${config.productlaneKey}`, Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (response.status === 404) throw new ProductlaneNotFoundError(path);
-  if (!response.ok) throw new Error(`Productlane GET ${path} failed with HTTP ${response.status}`);
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    throw new Error(`Productlane ${method} ${path} failed with HTTP ${response.status} ${detail.slice(0, 300)}`);
+  }
   return response.json();
 }
 
 /** A thread deleted in Productlane answers 404; its events can never succeed. */
 class ProductlaneNotFoundError extends Error {
   constructor(path: string) {
-    super(`Productlane GET ${path} failed with HTTP 404`);
+    super(`Productlane ${path} failed with HTTP 404`);
   }
 }
 
@@ -369,6 +388,7 @@ async function notifyAccountManagers(
     conversation,
     threadUrl: config.threadUrlTemplate.replace('{threadId}', encodeURIComponent(thread.thread_id)),
     supportMailbox: config.supportMailbox,
+    replyMailbox: config.replyMailbox,
   });
   const sent = await graphSendMail(config.supportMailbox, message);
   if (!sent.ok) throw new Error(`Graph sendMail for thread ${thread.thread_id} failed with HTTP ${sent.status} ${sent.code ?? ''}`);
@@ -379,6 +399,31 @@ async function mapClient(config: SupportRoutingConfig, contactEmail: string | un
   const domain = contactEmail ? emailDomain(contactEmail) : null;
   if (!domain) return null;
   return findCompanyIdByDomain(config, domain);
+}
+
+/**
+ * Posts an account manager's emailed reply into its Productlane thread. State and stats are saved
+ * first and the post is the last step, so a retry never posts the reply twice.
+ */
+async function postMailReply(
+  admin: SupabaseClient,
+  config: SupportRoutingConfig,
+  stored: StoredEvent,
+  current: SupportThread | null,
+  members: MemberLookups
+): Promise<string> {
+  const reply = (stored.payload as { data: MailReply }).data;
+  if (!current) throw new ThreadNotStoredError(reply.threadId);
+  const client = current.attio_company_id ? await getClientAccount(config, current.attio_company_id, await members.attio()) : null;
+  const outcome = applyMailReply(reply, current, client?.managerEmails ?? []);
+  if (!outcome.post) return `skipped: ${outcome.skipped}`;
+  if (outcome.thread !== current) {
+    const { error } = await admin.from('productlane_threads').upsert(outcome.thread, { onConflict: 'thread_id' });
+    if (error) throw new Error(`Could not save thread ${current.thread_id}: ${error.message}`);
+    await syncCompany(admin, config, current.attio_company_id!);
+  }
+  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: reply.html });
+  return `processed: reply from ${reply.from} posted to Productlane`;
 }
 
 interface MemberLookups {
@@ -393,6 +438,8 @@ async function processEvent(admin: SupabaseClient, config: SupportRoutingConfig,
   const { data: currentRow, error } = await admin.from('productlane_threads').select('*').eq('thread_id', event.threadId).maybeSingle();
   if (error) throw new Error(`Could not read thread ${event.threadId}: ${error.message}`);
   const current = currentRow as SupportThread | null;
+
+  if (event.type === MAIL_REPLY_EVENT) return postMailReply(admin, config, stored, current, members);
 
   if (event.type === 'thread.deleted') {
     await skipThreadEvents(admin, event.threadId);
@@ -606,4 +653,107 @@ export async function recomputeDailyStats(admin: SupabaseClient): Promise<DailyS
     }
   }
   return summary;
+}
+
+// ---------- Replies from the account managers' email ----------
+
+async function saveSettings(admin: SupabaseClient, values: Record<string, string>): Promise<void> {
+  const rows = Object.entries(values).map(([key, value]) => ({ provider: 'productlane', key, value }));
+  const { error } = await admin.from('integration_settings').upsert(rows, { onConflict: 'provider,key' });
+  if (error) throw new Error(`Could not save the reply subscription: ${error.message}`);
+}
+
+async function replyClientState(admin: SupabaseClient): Promise<string> {
+  const existing = await getVaultSecret(admin, REPLY_CLIENT_STATE_NAME);
+  if (existing) return existing;
+  const created = randomBytes(32).toString('hex');
+  if (!(await setVaultSecret(admin, REPLY_CLIENT_STATE_NAME, created))) throw new Error('Could not store the reply client state in the vault');
+  return created;
+}
+
+/**
+ * Keeps a Graph subscription on new mail in the reply mailbox. Graph lets it lapse after a few days,
+ * so the nightly job renews it before that and re-creates one Graph no longer knows.
+ */
+export async function ensureReplySubscription(admin: SupabaseClient): Promise<string> {
+  const config = await loadSupportRoutingConfig(admin);
+  if (!config.replyMailbox) return 'skipped: no reply mailbox';
+  const notificationUrl = `${(process.env.NEXT_PUBLIC_APP_URL || '').replace(/\/+$/, '')}/api/v1/webhooks/productlane-replies`;
+  if (!notificationUrl.startsWith('https://')) return 'skipped: NEXT_PUBLIC_APP_URL is not a public https:// address';
+
+  const { data, error } = await admin.from('integration_settings').select('key,value').eq('provider', 'productlane')
+    .in('key', ['reply_subscription_id', 'reply_subscription_expires_at', 'reply_subscription_mailbox']);
+  if (error) throw new Error(`Could not read the reply subscription: ${error.message}`);
+  const values = new Map((data || []).map(row => [row.key as string, String(row.value ?? '')]));
+  const currentId = values.get('reply_subscription_id');
+  const expirationDateTime = new Date(Date.now() + REPLY_SUBSCRIPTION_DAYS * DAY_MS).toISOString();
+
+  // A changed mailbox needs a new subscription; the old one lapses on its own.
+  if (currentId && values.get('reply_subscription_mailbox') === config.replyMailbox) {
+    const expiresAt = Date.parse(values.get('reply_subscription_expires_at') || '') || 0;
+    if (expiresAt - Date.now() > REPLY_RENEW_WITHIN_MS) return 'active';
+    const renewed = await graphRenewSubscription(currentId, expirationDateTime);
+    if (renewed.ok) {
+      await saveSettings(admin, { reply_subscription_expires_at: String(renewed.event?.expirationDateTime || expirationDateTime) });
+      return 'renewed';
+    }
+    if (renewed.status !== 404) throw new Error(`Graph could not renew the reply subscription: HTTP ${renewed.status} ${renewed.code ?? ''}`);
+  }
+
+  const created = await graphCreateSubscription({
+    changeType: 'created',
+    resource: `/users/${config.replyMailbox}/mailFolders('Inbox')/messages`,
+    notificationUrl,
+    clientState: await replyClientState(admin),
+    expirationDateTime,
+  });
+  if (!created.ok) throw new Error(`Graph could not subscribe to ${config.replyMailbox}: HTTP ${created.status} ${created.code ?? ''} ${created.message ?? ''}`);
+  await saveSettings(admin, {
+    reply_subscription_id: String(created.event?.id),
+    reply_subscription_expires_at: String(created.event?.expirationDateTime || expirationDateTime),
+    reply_subscription_mailbox: config.replyMailbox,
+  });
+  return 'created';
+}
+
+/**
+ * Handles a Graph notification for the reply mailbox: stores each new reply as a `mail.reply` event
+ * of its thread, then processes the thread's events. Notifications without our client state are ignored.
+ */
+export async function handleReplyNotification(admin: SupabaseClient, body: unknown): Promise<void> {
+  const value = (body as { value?: unknown } | null)?.value;
+  if (!Array.isArray(value) || !value.length) return;
+  const clientState = await getVaultSecret(admin, REPLY_CLIENT_STATE_NAME);
+  if (!clientState) return;
+  const messageIds = value
+    .filter(entry => entry?.clientState === clientState && typeof entry?.resourceData?.id === 'string')
+    .map(entry => entry.resourceData.id as string);
+  if (!messageIds.length) return;
+
+  const config = await loadSupportRoutingConfig(admin);
+  const threadIds = new Set<string>();
+  for (const messageId of messageIds) {
+    const fetched = await graphGetMessage(config.replyMailbox, messageId);
+    if (!fetched.ok) {
+      console.error('productlane reply: could not read message', messageId, fetched.status, fetched.code);
+      continue;
+    }
+    const reply = parseMailReply(fetched.event);
+    if (!reply) {
+      console.warn('productlane reply ignored: no [ref:…] tag or no text', messageId);
+      continue;
+    }
+    const { error } = await admin.from('productlane_events').upsert(
+      {
+        event_id: `mail-${reply.messageId || messageId}`,
+        event_type: MAIL_REPLY_EVENT,
+        thread_id: reply.threadId,
+        payload: { type: MAIL_REPLY_EVENT, created_at: reply.receivedAt, data: { thread_id: reply.threadId, ...reply } },
+      },
+      { onConflict: 'event_id', ignoreDuplicates: true }
+    );
+    if (error) throw new Error(`Could not store reply ${messageId}: ${error.message}`);
+    threadIds.add(reply.threadId);
+  }
+  if (threadIds.size) await processThreadEvents(admin, [...threadIds]);
 }

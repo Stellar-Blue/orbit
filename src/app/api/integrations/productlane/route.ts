@@ -64,6 +64,13 @@ export async function PUT(request: NextRequest) {
   if (mailbox && !EMAIL_PATTERN.test(mailbox)) {
     return NextResponse.json({ error: 'The support mailbox must be an email address.' }, { status: 400 });
   }
+  const replyMailbox = settings.find(([key]) => key === 'reply_mailbox')?.[1];
+  if (replyMailbox && !EMAIL_PATTERN.test(replyMailbox)) {
+    return NextResponse.json({ error: 'The reply mailbox must be an email address.' }, { status: 400 });
+  }
+  if (replyMailbox && mailbox && replyMailbox.toLowerCase() === mailbox.toLowerCase()) {
+    return NextResponse.json({ error: 'The reply mailbox must not be the support mailbox: mail to it opens a new Productlane thread.' }, { status: 400 });
+  }
   for (const [key, value] of settings) {
     const placeholder = TEMPLATE_PLACEHOLDERS[key];
     if (value && placeholder && (!value.startsWith('https://') || !value.includes(placeholder))) {

@@ -22,6 +22,9 @@ const AGENT_AUTHOR_TYPE = 'ai';
 /** Thread events that carry the thread snapshot, status included. */
 const THREAD_STATE_EVENTS = ['thread.status_changed', 'thread.updated'];
 const MAX_MESSAGE_CHARS = 2000;
+/** Event type Orbit stores for an account manager's reply to a notification, beside Productlane's own. */
+export const MAIL_REPLY_EVENT = 'mail.reply';
+const REPLY_TAG = /\[ref:([0-9a-f-]{36})\]/i;
 const STATS_WINDOW_DAYS = 90;
 const MS_PER_HOUR = 60 * 60 * 1000;
 
@@ -355,6 +358,8 @@ export interface NotificationInput {
   conversation: ConversationMessage[];
   threadUrl: string;
   supportMailbox: string;
+  /** Mailbox Orbit reads replies from; empty keeps the reply-from-Outlook link. */
+  replyMailbox: string;
 }
 
 function escapeHtml(value: string): string {
@@ -370,24 +375,39 @@ function toRecipient(address: string) {
   return { emailAddress: { address } };
 }
 
+/** Marks the notification's subject, so the account manager's reply names its thread. */
+export function replyTag(threadId: string): string {
+  return `[ref:${threadId}]`;
+}
+
+/** The thread a reply belongs to, from the tag its subject kept, or null. */
+export function threadIdFromSubject(subject: string): string | null {
+  return REPLY_TAG.exec(subject)?.[1]?.toLowerCase() ?? null;
+}
+
 /**
- * Microsoft Graph `message` for the account managers. Reply-To is the account managers only, so a
- * reply to the notification never reaches the support mailbox and never opens a Productlane thread.
+ * Microsoft Graph `message` for the account managers. With a reply mailbox, Reply-To is that mailbox:
+ * Orbit posts the reply into the thread. Without one, Reply-To is the account managers only, so a
+ * reply never reaches the support mailbox and never opens a new Productlane thread.
  */
 export function buildNotificationMessage(input: NotificationInput) {
-  const { kind, thread, clientName, managerEmails, conversation, threadUrl, supportMailbox } = input;
+  const { kind, thread, clientName, managerEmails, conversation, threadUrl, supportMailbox, replyMailbox } = input;
   const managers = managerEmails.map(email => email.toLowerCase());
   const assignee = thread.assignee_email?.toLowerCase();
   const recipients = assignee && !managers.includes(assignee) ? [...managers, assignee] : managers;
 
   const label = kind === 'action_needed' ? 'Action needed' : 'Resolved by the Agent, no action needed';
-  const subject = `Fwd: [${label}] ${clientName}: ${thread.subject}`;
+  const subject = `Fwd: [${label}] ${clientName}: ${thread.subject}${replyMailbox ? ` ${replyTag(thread.thread_id)}` : ''}`;
   const replyLink = `mailto:${thread.contact_email}?cc=${encodeURIComponent(supportMailbox)}&subject=${encodeURIComponent(`Re: ${thread.subject}`)}`;
 
-  const intro = kind === 'action_needed'
-    ? '<p>This Productlane thread needs a person. Reply to the client from your own Outlook and keep the support address on CC.</p>'
-    : '<p>The Productlane Agent resolved this thread. No action is needed.</p>';
-  const replyLine = kind === 'action_needed' ? `<p><a href="${escapeHtml(replyLink)}">Reply to the client</a></p>` : '';
+  let intro = '<p>The Productlane Agent resolved this thread. No action is needed.</p>';
+  let replyLine = '';
+  if (kind === 'action_needed' && replyMailbox) {
+    intro = '<p>This Productlane thread needs a person. Reply to this email: Orbit adds your reply to the thread, and the client gets it from the support address. Keep the [ref:…] tag in the subject.</p>';
+  } else if (kind === 'action_needed') {
+    intro = '<p>This Productlane thread needs a person. Reply to the client from your own Outlook and keep the support address on CC.</p>';
+    replyLine = `<p><a href="${escapeHtml(replyLink)}">Reply to the client</a></p>`;
+  }
   const messages = conversation
     .map(message => `<p><b>${escapeHtml(message.author)}</b> (${escapeHtml(message.at)}):<br>${escapeHtml(message.text).replace(/\n/g, '<br>')}</p>`)
     .join('');
@@ -410,8 +430,62 @@ export function buildNotificationMessage(input: NotificationInput) {
     subject,
     body: { contentType: 'HTML', content: html },
     toRecipients: recipients.map(toRecipient),
-    replyTo: managers.map(toRecipient),
+    replyTo: replyMailbox ? [toRecipient(replyMailbox)] : managers.map(toRecipient),
   };
+}
+
+/** An account manager's reply to a notification, as Orbit stores it for processing. */
+export interface MailReply {
+  messageId: string;
+  threadId: string;
+  from: string;
+  html: string;
+  receivedAt: string;
+  /** Out-of-office and other automatic replies, which must never reach the client. */
+  automatic: boolean;
+}
+
+/** Reads a Graph `message` from the reply mailbox; null when it names no thread or has no text. */
+export function parseMailReply(message: unknown): MailReply | null {
+  const item = asObject(message);
+  const subject = asString(item.subject) || '';
+  const threadId = threadIdFromSubject(subject);
+  const html = asString(asObject(item.uniqueBody).content);
+  const from = asString(asObject(asObject(item.from).emailAddress).address)?.toLowerCase();
+  if (!threadId || !html || !from) return null;
+  const headers = Array.isArray(item.internetMessageHeaders) ? item.internetMessageHeaders.map(asObject) : [];
+  const autoSubmitted = headers.find(header => asString(header.name)?.toLowerCase() === 'auto-submitted');
+  const automaticHeader = !!autoSubmitted && asString(autoSubmitted.value)?.toLowerCase() !== 'no';
+  return {
+    messageId: asString(item.id) || '',
+    threadId,
+    from,
+    html,
+    receivedAt: asString(item.receivedDateTime) || new Date().toISOString(),
+    automatic: automaticHeader || /^automatic reply:/i.test(subject),
+  };
+}
+
+export interface MailReplyOutcome {
+  /** Whether to post the reply into the Productlane thread. */
+  post: boolean;
+  thread: SupportThread;
+  skipped?: string;
+}
+
+/**
+ * Whether a reply goes to the client. Only the client's account managers and the thread's assignee
+ * may answer through Orbit: anyone else could otherwise write to a client from the support address.
+ */
+export function applyMailReply(reply: MailReply, current: SupportThread, managerEmails: string[]): MailReplyOutcome {
+  if (reply.automatic) return { post: false, thread: current, skipped: 'automatic reply' };
+  const managers = managerEmails.map(email => email.toLowerCase());
+  const allowed = [...managers, current.assignee_email?.toLowerCase()].filter(Boolean);
+  if (!allowed.includes(reply.from)) return { post: false, thread: current, skipped: `sender ${reply.from} is not an account manager or the assignee` };
+  const firstResponse = managers.includes(reply.from)
+    && awaitingFirstResponse(current)
+    && Date.parse(reply.receivedAt) > Date.parse(current.handed_off_at!);
+  return { post: true, thread: firstResponse ? { ...current, first_response_at: reply.receivedAt } : current };
 }
 
 export interface CrmEmail {
