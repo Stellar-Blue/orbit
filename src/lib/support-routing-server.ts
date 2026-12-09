@@ -431,21 +431,8 @@ async function postMailReply(
     if (!notSent) return `processed: reply from ${reply.from} emailed to the client from their mailbox`;
     console.warn('productlane reply: could not email as the account manager, posting to Productlane instead', current.thread_id, reply.from, notSent);
   }
-  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: replyWithAuthor(reply, await attioAvatarUrl(config, reply.from)) });
+  await productlane(config, `/threads/${encodeURIComponent(current.thread_id)}/messages`, { content: replyWithAuthor(reply) });
   return `processed: reply from ${reply.from} posted to Productlane`;
-}
-
-/** A teammate's Attio profile picture, or null; a missing picture never stops the reply. */
-async function attioAvatarUrl(config: SupportRoutingConfig, email: string): Promise<string | null> {
-  try {
-    const result = await attio(config, '/workspace_members');
-    const members = result.data as Array<{ email_address: string; avatar_url: string | null }>;
-    const member = members.find(item => item.email_address.toLowerCase() === email.toLowerCase());
-    return member?.avatar_url ?? null;
-  } catch (failure) {
-    console.warn('productlane reply: could not read the Attio profile picture', email, failure instanceof Error ? failure.message : String(failure));
-    return null;
-  }
 }
 
 /** How far before a thread's creation the client's first email may have arrived in the support mailbox. */

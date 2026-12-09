@@ -309,11 +309,6 @@ assert(
     && replyWithAuthor(mailReply).includes('am2@stellarblue.example, StellarBlue:'),
   'A reply posted through Productlane opens with the name of the account manager who wrote it'
 );
-assert(
-  replyWithAuthor(mailReply, 'https://cdn.example/maria.png').startsWith('<p><img src="https://cdn.example/maria.png"')
-    && !replyWithAuthor(mailReply, 'javascript:alert(1)').includes('<img'),
-  'The account manager\'s profile picture leads the reply, and only an https picture is used'
-);
 
 // ---------- First response from Attio (nightly fallback) ----------
 const managers = ['am1@stellarblue.example', 'am2@stellarblue.example'];

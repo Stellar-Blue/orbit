@@ -535,14 +535,11 @@ function quotedAddress(email: string, name?: string): string {
 
 /**
  * A reply posted through the Productlane API shows under the API key's user, so it opens with the
- * name of the person who wrote it, after their Attio profile picture when they have one.
+ * name of the person who wrote it.
  */
-export function replyWithAuthor(reply: MailReply, photoUrl?: string | null): string {
+export function replyWithAuthor(reply: MailReply): string {
   const name = reply.fromName?.trim() || reply.from;
-  const photo = photoUrl && /^https:\/\//i.test(photoUrl)
-    ? `<img src="${escapeHtml(photoUrl)}" alt="" width="24" height="24" style="border-radius:50%;vertical-align:middle"> `
-    : '';
-  return `<p>${photo}<strong>${escapeHtml(name)}, StellarBlue:</strong></p>\n${bodyContent(reply.html)}`;
+  return `<p><strong>${escapeHtml(name)}, StellarBlue:</strong></p>\n${bodyContent(reply.html)}`;
 }
 
 /** The reply followed by the client's email, quoted the way Outlook quotes a reply. */
