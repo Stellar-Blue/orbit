@@ -591,6 +591,8 @@ export function buildClientReplyMime(input: {
     `From: ${mimeAddress(reply.from, reply.fromName)}`,
     `To: ${to}`,
     `Cc: ${cc}`,
+    // A plain Reply from the client then still reaches the support mailbox, and so the thread.
+    `Reply-To: ${mimeAddress(reply.from, reply.fromName)}, ${cc}`,
     `Subject: ${mimeWord(subject)}`,
     `In-Reply-To: ${original.internetMessageId}`,
     `References: ${references}`,

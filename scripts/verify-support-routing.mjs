@@ -291,8 +291,9 @@ assert(
     && mime.includes('In-Reply-To: <second@acme.example>')
     && mime.includes('References: <first@acme.example> <pl-reply@productlane.example> <second@acme.example>')
     && mime.includes('Cc: support@stellarblue.example')
+    && mime.includes('Reply-To: Account Manager <am2@stellarblue.example>, support@stellarblue.example')
     && mime.includes('Subject: Re: Prices missing\r\n'),
-  'The email to the client comes from the account manager, answers the client\'s email and copies the support mailbox'
+  'The email to the client comes from the account manager, answers the client\'s email, and both copies and replies go to the support mailbox'
 );
 const bodyBase64 = mime.split('\r\n\r\n')[1].replace(/\r\n/g, '');
 const sentBody = Buffer.from(bodyBase64, 'base64').toString('utf8');
