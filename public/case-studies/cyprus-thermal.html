@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyprus thermal case study</title>
+<meta name="claude:search" content="A risk case study for an oil-fired power plant selling into the Cyprus day-ahead market and buying HFO 1%. It shows the deals booked, price fans for Cyprus DAM and HFO, value at risk with and without the forward sales, a monthly delta ladder and stress tests. Written for the plant's risk team.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#111111,#efefef);--mute:light-dark(#5c5c5c,#a3a3a3);--rule:light-dark(#d9d9d9,#2e2e2e);--soft:light-dark(#f3f3f3,#1a1a1a);--red:light-dark(#e4002b,#ff4d5e);--pow:light-dark(#257de0,#338ced);--oil:light-dark(#f47230,#e76624);--hedge:light-dark(#9a9a9a,#6b6b6b);--plantline:light-dark(#555555,#bdbdbd)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Archivo,"Helvetica Neue",Arial,sans-serif;overflow-x:clip}
+.band{padding-block:clamp(28px,4vw,56px);padding-left:max(5vw,16px);padding-right:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{font-stretch:112%;font-weight:800;letter-spacing:-.02em;line-height:1.05;margin:0}
+h1{font-size:clamp(32px,5vw,52px);text-wrap:balance;max-width:22ch}
+h2{font-size:clamp(24px,3vw,32px);text-wrap:balance;margin-bottom:14px;max-width:30ch}
+h3{font-size:19px;margin:22px 0 8px}
+p{margin:0 0 12px;max-width:72ch}
+.top{border-top:8px solid var(--ink)}
+.lede{font-size:18px;margin-top:16px;max-width:70ch}
+.mute{color:var(--mute)}.small{font-size:14px}
+.nav{display:flex;gap:18px;overflow-x:auto;padding:12px max(5vw,16px);border-block:1px solid var(--rule);font-size:15px;white-space:nowrap;background:var(--bg)}
+.nav a{color:var(--ink);text-decoration:none;flex:none}.nav a:hover{color:var(--red)}
+@media(min-width:900px){.nav{position:sticky;top:0;z-index:2}}
+.meters{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(20px,3vw,44px);margin-top:30px}
+.meter .big{font-size:clamp(44px,5.6vw,72px);font-weight:800;font-stretch:112%;line-height:1;letter-spacing:-.03em;white-space:nowrap}
+.meter .lab{font-size:17px;font-weight:600;margin:6px 0 10px}
+.vbar{position:relative;height:30px;background:var(--soft);border-radius:4px;overflow:hidden}
+.vbar span{position:absolute;left:0;top:0;height:100%}
+.vbar .c{background:color-mix(in srgb,var(--red) 30%,transparent)}
+.vbar .v{background:var(--red)}
+.vbar.est .v{background:repeating-linear-gradient(135deg,var(--oil) 0 6px,transparent 6px 10px)}
+.vbar.est .c{background:color-mix(in srgb,var(--oil) 25%,transparent)}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;font-size:14px;margin-top:8px}
+.key{display:inline-block;width:12px;height:12px;border-radius:2px;vertical-align:-1px;margin-right:6px}
+.alert{border-left:6px solid var(--red);background:var(--soft);padding:16px 18px;margin-top:24px;max-width:920px}
+.alert strong{color:var(--red)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:700;border-bottom:2px solid var(--ink)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{display:inline-block;font-size:13px;font-weight:700;padding:1px 7px;border-radius:3px;white-space:nowrap}
+.tag.ok{background:color-mix(in srgb,var(--pow) 18%,transparent)}
+.tag.no{background:var(--red);color:#fff}
+.tag.part{background:color-mix(in srgb,var(--oil) 25%,transparent)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,4vw,48px);align-items:start}
+.fig{position:relative;min-height:320px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px Archivo,Arial,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--bg);stroke-width:4px}
+.lrow{display:grid;grid-template-columns:4.5em minmax(0,1fr) 8em;align-items:center;gap:10px;margin-bottom:10px}
+.lbar{position:relative;height:30px}
+.axis{position:absolute;left:50%;top:-5px;bottom:-5px;width:1px;background:var(--ink)}
+.seg{position:absolute;top:0;height:100%}
+.net{position:absolute;top:-6px;bottom:-6px;width:3px;background:var(--red);margin-left:-1px}
+.lval{text-align:right;font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.srow{display:grid;grid-template-columns:minmax(0,14em) minmax(0,1fr) 7em;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--rule)}
+.sbar{position:relative;height:27px}
+.sbar .b{position:absolute;height:12px}
+.sbar .g{top:0;background:var(--hedge)}.sbar .p{top:15px;background:var(--oil)}.sbar .k{top:15px;background:var(--pow)}
+.sval{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px;line-height:1.25}
+ol.steps{padding-left:22px;margin:0}ol.steps li{margin-bottom:8px;max-width:84ch}
+code{font-size:14px;overflow-wrap:anywhere}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}.meters{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--rule)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);text-align:left;color:var(--mute);flex:none;max-width:42%}.stack td:empty{display:none}.srow{grid-template-columns:minmax(0,1fr) 6.5em}.srow .sbar{grid-column:1/-1;grid-row:2}.lrow{grid-template-columns:3em minmax(0,1fr) 6.5em}}
+@media print{@page{size:A4;margin:12mm}html,body{-webkit-print-color-adjust:exact;print-color-adjust:exact}.nav{display:none}.band{padding:14px 0}.lrow,.srow,.fig,.alert,tr,.meter{break-inside:avoid}h2,h3{break-after:avoid;break-inside:avoid}#prices,#hfo,#var,#ladder,#stress,#issues{break-before:page}.meters{grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}.meter .big{font-size:36px}.scroll{overflow:visible}table{font-size:12.5px}th,td{padding:6px}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band top" id="summary"><div class="wrap">
+<p class="mute small">Cyprus thermal producer · as of 26 Nov 2026 · Q1-27 delivery · 10-day horizon, 95%, Monte Carlo, 1,000 paths</p>
+<h1>Hedging halves the plant's 10-day risk: VaR falls from €1.87M unhedged to €0.95M hedged</h1>
+<p class="lede">PEC Thermal Unit 1 is a 112 MW oil-fired unit in Cyprus. It buys HFO 1% and sells into the Cyprus day-ahead market (DAM), which opened in October 2025 and has one year of prices. We booked its Q1-27 book in Atlas ETRM and ran every Risk Management screen against it. The engine values the HFO deals in tonnes, so power and oil run together in one portfolio.</p>
+<div class="meters">
+<div class="meter"><div class="big" id="m1">€1.87M</div><div class="lab">Book 1 · Unhedged, everything at market prices: 10-day VaR</div><div class="vbar"><span class="c" style="width:100%"></span><span class="v" style="width:60.1%"></span></div><p class="small mute" style="margin-top:6px">CVaR €3.11M. Long 129,545 MWh of DAM, short 30,139 t of HFO.</p></div>
+<div class="meter"><div class="big">€0.95M</div><div class="lab">Book 2 · Power and fuel hedged (P2, P3, F4): 10-day VaR</div><div class="vbar"><span class="c" style="width:48.3%"></span><span class="v" style="width:30.5%"></span></div><p class="small mute" style="margin-top:6px">CVaR €1.50M. 75,565 MWh sold forward, 9,000 t of HFO bought.</p></div>
+</div>
+<div class="legend"><span><i class="key" style="background:var(--red)"></i>VaR</span><span><i class="key" style="background:color-mix(in srgb,var(--red) 30%,transparent)"></i>CVaR (bar scale €3.11M)</span></div>
+<div class="alert"><strong>Valuation date 26 Nov 2026.</strong> Every figure in this report is as of 26 Nov 2026, with Cyprus DAM prices through 25 Nov.</div>
+</div></header>
+<nav class="nav"><a href="#book">1. The book</a><a href="#prices">2. Prices</a><a href="#hfo">3. Oil price model</a><a href="#var">4. VaR</a><a href="#ladder">5. Delta ladder</a><a href="#stress">6. Stress</a><a href="#oil">7. Oil leg</a><a href="#method">8. Method</a></nav>
+
+<section class="band" id="book"><div class="wrap">
+<h2>1. Five deals describe the plant: one power input, two power sales, two oil legs</h2>
+<p>All deals belong to Thermal Generation Ltd., use the Cypriot calendar and EET, and deliver 1 Jan to 31 Mar 2027. Deals 471 and 474 face the plant itself (asset PEC Thermal Unit 1): they carry the plant selling its power at the DAM price and buying the fuel it burns at the market price. The book takes the other side, so P1 shows as a Buy of power and F5 as a Sell of HFO.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Deal</th><th>What it is</th><th>Class · commodity</th><th>Side</th><th class="n">Quantity</th><th class="n">Price</th><th>Marked against</th><th>Counterparty</th></tr></thead>
+<tbody>
+<tr><td>471 P1</td><td>Plant generation transfer at DAM, half-hourly forecast (series 401939)</td><td>Forward-Custom · Power</td><td>Buy</td><td class="n">129,544.5 MWh</td><td class="n">1 × DAM</td><td>DAM_CY_MCP</td><td>Plant</td></tr>
+<tr><td>470 P2</td><td>Bilateral sale, 20 MW base</td><td>Forward-Standard · Power</td><td>Sell</td><td class="n">43,180 MWh</td><td class="n">€145/MWh</td><td>DAM_CY_MCP</td><td>Trader_B</td></tr>
+<tr><td>472 P3</td><td>Industrial sale, 15 MW base. Formula 0.233 × HFO + 45, fixed on 26 Nov at HFO €454.13/t</td><td>Forward-Standard · Power</td><td>Sell</td><td class="n">32,385 MWh</td><td class="n">€150.81/MWh</td><td>DAM_CY_MCP</td><td>Industrial customer</td></tr>
+<tr><td>475 F4</td><td>HFO 1% purchase, 100 t a day (series 401950)</td><td>Forward-Custom · HFO 1%</td><td>Buy</td><td class="n">9,000 t</td><td class="n">€430/t</td><td>HFO 1% EUR (401935)</td><td>Supplier_A</td></tr>
+<tr><td>474 F5</td><td>HFO burn transfer to the plant at the HFO price: 0.233 t/MWh × forecast (series 401951)</td><td>Forward-Custom · HFO 1%</td><td>Sell</td><td class="n">30,183.76 t</td><td class="n">1 × HFO 1%</td><td>HFO 1% EUR (401935)</td><td>Plant</td></tr>
+</tbody></table></div>
+<h3>Prices</h3>
+<p>P1 and F5 are indexed deals: the plant sells its power at 1 × DAM and buys its fuel at 1 × HFO 1%, so both follow the market. P2 and F4 have fixed prices. P3's contract price follows HFO (0.233 × HFO + 45); it is shown fixed at €150.81/MWh, set on 26 Nov at HFO €454.13/t, which is what the contract does once the index is set.</p>
+<h3>Two books: unhedged and hedged</h3>
+<p>The plant always sells its power and always buys its fuel. The two books differ only in how much of that is priced in advance and how much is left to the market price on the day. Comparing them shows what the hedges do to the risk.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Book</th><th>What the plant does</th><th>Deals</th><th>Saved query</th></tr></thead><tbody>
+<tr><td><b>Book 1 · Unhedged</b></td><td>Sells all 129,545 MWh of its power on the DAM and buys all the HFO it burns at the market price. Nothing is priced in advance.</td><td>P1, F5</td><td>39 · PEC Book 1 - unhedged</td></tr>
+<tr><td><b>Book 2 · Power and fuel hedged</b></td><td>Sells 75,565 MWh (58%) of its power in advance at fixed prices through P2 and P3, and only the remaining 53,980 MWh on the DAM. Also buys 9,000 t of HFO in advance at €430/t through F4; the other 21,139 t are still bought at the market price.</td><td>all five</td><td>37 · PEC Book 2 - power and fuel hedged</td></tr>
+</tbody></table></div>
+<p class="small mute">P1 and F5 stand for the plant's own sale at DAM and fuel purchase at market. They are booked as indexed deals at 1 × DAM and 1 × HFO 1%, which the engine values at the simulated prices.</p>
+</div></section>
+
+<section class="band" id="prices" style="background:var(--soft)"><div class="wrap">
+<h2>2. Thirty days out, the engine's 5–95% range is €152–278/MWh for DAM and €355–548/t for HFO</h2>
+<p>Index Analysis, Monte Carlo, 1,000 paths, seed 1, as of 26 Nov. Shaded bands are the 5–95% and 25–75% ranges of the simulated daily price, the line is the median.</p>
+<div class="two">
+<div><h3>Cyprus DAM, daily base (€/MWh), since June 2026 (model fitted on 1 year)</h3><div class="fig"><svg id="fDam" role="img" aria-label="Cyprus DAM history since June 2026 and a 30-day fan"></svg></div>
+<p class="small">Last price €179.63. On 6 Dec: 5% €153.95, median €203.10, 95% €254.84 (VaR €26.21/MWh for a long MWh). On 26 Dec: €151.74 to €277.67 (VaR €23.15/MWh). The median rises to €211 by 26 Dec, close to the average of the last 30 days (€208.5). Largest 10-day fall in the first year: €265.6 to €170.4 (29 Oct to 8 Nov 2026).</p></div>
+<div><h3>HFO 1% FOB Med in EUR (€/t), settlement days, since June 2026 (model fitted on 2 years)</h3><div class="fig"><svg id="fHfo" role="img" aria-label="HFO 1% history since June 2026 and a 30-day fan"></svg></div>
+<p class="small">Last price €454.13. On 6 Dec: 5% €399.66, median €450.64, 95% €507.44 (VaR €52.86/t). On 26 Dec: €354.91 to €547.53. The fan is flat over weekends because HFO settles only on working days.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="hfo"><div class="wrap">
+<h2>3. HFO is modelled on settlement days, and its risk barely moves with the length of history</h2>
+<p>The Platts HFO 1% FOB Med assessment settles in USD per tonne on working days only. We convert it to EUR with the daily European Commission USD/EUR rate and keep only the settlement days, so weekends and holidays add no artificial days of zero change. The volatility model fits on every history window from 1 to 3 years:</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Index Analysis, HFO, as of 26 Nov</th><th class="n">Std dev of the simulated price (€/t)</th><th class="n">10-day VaR, 6 Dec (€/t)</th></tr></thead><tbody>
+<tr><td>Monte Carlo, 1 year</td><td class="n">63.05</td><td class="n">49.39</td></tr>
+<tr><td>Monte Carlo, 1.5 years</td><td class="n">59.64</td><td class="n">51.03</td></tr>
+<tr><td>Monte Carlo, 2 years (used in this report)</td><td class="n">59.21</td><td class="n">52.86</td></tr>
+<tr><td>Monte Carlo, 3 years</td><td class="n">55.24</td><td class="n">51.36</td></tr>
+<tr><td>Bootstrapping, 2 years</td><td class="n">65.94</td><td class="n">53.62</td></tr>
+</tbody></table></div>
+<p class="small">Across the five settings the 10-day VaR stays between €49.39 and €53.62 per tonne, so the choice of window does not drive the result.</p>
+</div></section>
+
+<section class="band" id="var" style="background:var(--soft)"><div class="wrap">
+<h2>4. Hedging takes 49% off VaR, from €1.87M to €0.95M</h2>
+<p>Portfolio Analysis, Monte Carlo, 1 year of history, 1,000 paths, 10-day holding period, 95%, delivery 26 Nov 2026 to 1 Apr 2027. Book 1, unhedged, is the plant's business on its own: it sells all 129,545 MWh of its power at the DAM price and buys all 30,139 t of the HFO it burns at the market price. P1 and F5 carry those two exposures at the index prices. Book 2 adds the hedges: the power sales P2 and P3, which cover 58% of its output, and the HFO purchase F4, which covers 9,000 of the 30,139 t it burns. DAM and HFO moved almost independently over the year (correlation −0.05), so the two risks partly cancel even before hedging.</p>
+<div class="two">
+<div><div class="fig" style="min-height:340px"><svg id="fHist" role="img" aria-label="Distribution of 10-day value change for the unhedged plant and the fully hedged book"></svg></div>
+<div class="legend"><span><i class="key" style="background:var(--hedge)"></i>Book 1, unhedged (query 39): <b>value rises in 49.3% of paths</b>, dashed line is its VaR</span><span><i class="key" style="background:var(--pow)"></i>Book 2, power and fuel hedged (query 37): <b>value rises in 50.9% of paths</b>, dashed line is its VaR</span><span class="mute">7 unhedged paths fall outside the axis.</span></div></div>
+<div class="scroll"><table class="stack"><thead><tr><th>10-day result</th><th class="n">Book 1 · Unhedged</th><th class="n">Book 2 · Power and fuel hedged</th></tr></thead><tbody>
+<tr><td>VaR 95%</td><td class="n">−€1,868,425</td><td class="n">−€949,879</td></tr>
+<tr><td>CVaR 95%</td><td class="n">−€3,111,219</td><td class="n">−€1,501,930</td></tr>
+<tr><td>Value today</td><td class="n">€14,538,692</td><td class="n">€9,381,345</td></tr>
+<tr><td>Mean change</td><td class="n">+€21,326</td><td class="n">+€21,443</td></tr>
+<tr><td>Paths where value rises in 10 days</td><td class="n">49.3%</td><td class="n">50.9%</td></tr>
+<tr><td>Standard deviation</td><td class="n">€1,429,503</td><td class="n">€687,809</td></tr>
+<tr><td>Parametric VaR (Sensitivities)</td><td class="n">−€2,085,039</td><td class="n">−€1,010,479</td></tr>
+<tr><td>Parametric expected shortfall</td><td class="n">−€2,614,723</td><td class="n">−€1,267,182</td></tr>
+</tbody></table></div>
+</div>
+<p>Value today is each book's value at the 26 Nov forward prices. For book 1 it is the plant's margin: 129,545 MWh at a DAM forward of about €223/MWh (€28.87M) minus 30,184 t of HFO at about €475/t (€14.34M), €14.54M in all. The power sales were agreed below the forward (€145 and €150.81/MWh against about €221/MWh for base load), so they are worth −€5.57M. The HFO purchase at €430/t is worth +€0.41M, so book 2 is worth €9.38M. Hedging gives up some of today's value to take out half of the risk.</p>
+<h3>Why ten days</h3>
+<p>Ten days is the holding period: roughly how long it takes to sell or hedge a position of this size in a market as thin as Cyprus, and the standard banks use under Basel. Over one day the risk is about 2.4 times smaller. The textbook rule says √10 ≈ 3.2 times, but it assumes every day is independent and equally volatile, and the model does not.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Same run, holding period</th><th class="n">1 day</th><th class="n">10 days</th><th class="n">Ratio</th></tr></thead><tbody>
+<tr><td>Book 1 · Unhedged, VaR 95%</td><td class="n">−€777,510</td><td class="n">−€1,868,425</td><td class="n">2.40</td></tr>
+<tr><td>Book 2 · Power and fuel hedged, VaR 95%</td><td class="n">−€402,910</td><td class="n">−€949,879</td><td class="n">2.36</td></tr>
+<tr><td>Book 1 · Unhedged, standard deviation</td><td class="n">€529,420</td><td class="n">€1,429,503</td><td class="n">2.70</td></tr>
+<tr><td>Book 2 · Power and fuel hedged, standard deviation</td><td class="n">€252,050</td><td class="n">€687,809</td><td class="n">2.73</td></tr>
+</tbody></table></div>
+<h3>Component CVaR</h3>
+<p>Book 1: P1 carries −€2,609,297 of tail loss and F5 −€501,921, −€3,111,219 in all. Book 2: P1 −€2,256,353, F5 −€781,093, P2 +€746,147, P3 +€559,610, F4 +€229,759, which leaves −€1,501,930. The screen colours the sales and the HFO purchase as hedges.</p>
+</div></section>
+
+<section class="band" id="ladder"><div class="wrap">
+<h2>5. The plant still has 53,980 MWh of power to sell at the DAM price and 21,139 t of HFO to buy at the market price</h2>
+<p>Sensitivities, book 2 (power and fuel hedged), as of 26 Nov. The delta is the volume whose value still moves with each market price.</p>
+<p><b>Power.</b> The plant produces 129,545 MWh and is paid the DAM price for them (P1): when DAM rises, it earns more. That is a <b>long</b> position. The two sales (P2, P3) have already fixed the price of 75,565 MWh, so for those MWh a higher DAM no longer helps; the screen counts them as −75,565 MWh. What is left, 53,980 MWh, is still long: the book gains when DAM rises and loses when it falls.</p>
+<p><b>HFO.</b> The plant burns 30,139 t of HFO bought at the market price (F5): when HFO rises, it pays more. That is a <b>short</b> position, because the fuel is not yet bought. The purchase F4 has already fixed the price of 9,000 t, so 21,139 t are still short: the book loses when HFO rises and gains when it falls.</p>
+<p>Volumes are fixed: PEC Thermal Unit 1 has metered output only for December 2026, so there is too little history to fit how output moves with price, and the ladder shows no gamma.</p>
+<div class="ladder" id="lad"></div>
+<div class="legend"><span><i class="key" style="background:var(--pow)"></i>plant's power, paid at DAM (P1)</span><span><i class="key" style="background:var(--hedge)"></i>power sold at a fixed price (P2 + P3)</span><span><i class="key" style="background:var(--red)"></i>net: power still exposed to DAM</span></div>
+</div></section>
+
+<section class="band" id="stress" style="background:var(--soft)"><div class="wrap">
+<h2>6. Hedging cuts the loss from a 30% DAM fall from €6.98M to €2.91M, and from a 30% HFO rise from €4.11M to €2.88M</h2>
+<p>Stress Scenarios, as of 26 Nov. Each scenario has two bars, one per book. Bars left of the centre line are losses, bars to the right are gains. With volumes fixed, the −€50/MWh case costs the unhedged plant exactly 129,545 MWh × €50 = €6.48M.</p>
+<div class="legend" style="margin-bottom:10px"><span><i class="key" style="background:var(--hedge)"></i><b>Grey:</b> book 1, unhedged (top number)</span><span><i class="key" style="background:var(--pow)"></i><b>Blue:</b> book 2, power and fuel hedged (bold number)</span></div>
+<div id="st"></div>
+<p class="small" style="margin-top:14px">Scenario 5 replays the largest 10-day DAM fall, 29 Oct to 8 Nov 2026, with both curves moving as they did then: DAM fell 36% and HFO fell too. Unhedged, the plant loses €8.34M on power and saves €1.84M on fuel, −€6.50M. The power sales give back €4.87M, but HFO fell, so the HFO purchase loses €0.55M and the hedged book loses €2.18M.</p>
+</div></section>
+
+<section class="band" id="oil"><div class="wrap">
+<h2>7. The oil leg on its own is worth €0.61M of 10-day risk</h2>
+<p>The book sells the plant 30,183.76 t of HFO at €450 and has bought only 9,000 t from Supplier_A at €430, so it still has to buy about 21,139 t and loses when HFO rises.</p>
+<div class="scroll"><table class="stack"><thead><tr><th>Full book, as of 26 Nov</th><th class="n">HFO 1%</th><th class="n">DAM</th></tr></thead><tbody>
+<tr><td>Net delta</td><td class="n">−21,139 t</td><td class="n">+53,980 MWh</td></tr>
+<tr><td>Stand-alone 10-day VaR (parametric)</td><td class="n">−€605,081</td><td class="n">−€788,059</td></tr>
+<tr><td>Contribution to the book's VaR of −€1,010,479</td><td class="n">−€379,104</td><td class="n">−€631,375</td></tr>
+<tr><td>Monte Carlo VaR of the deals alone</td><td class="n">F5 −€815,892 · F4 −€266,948</td><td class="n">P1 −€1,718,502</td></tr>
+</tbody></table></div>
+<p class="small mute">The engine values each delivery day against its own simulated price. The two oil legs move against each other (correlation −1), which is why F4 shows as a hedge.</p>
+</div></section>
+
+<section class="band" id="method" style="background:var(--soft)"><div class="wrap">
+<h2>8. Method</h2>
+<p>All runs use Atlas ETRM Risk Management as of 26 Nov 2026: Monte Carlo with 1,000 paths and seed 1, a 10-day holding period at 95% confidence, delivery to 1 Apr 2027. DAM is fitted on 1 year of history, HFO on 2 years. Model settings: window 5, trend term on, fractional differencing on, lag 1, no dummy terms. Results change when the DAM or HFO prices are updated.</p>
+</div></section>
+
+<script>
+{
+const dam=[145.4,142.9,141.1,138.1,127.7,135.4,139.3,169,161.8,157.8,167,162.6,172,169.5,171.4,168.5,154.4,142.2,138.2,174.6,136.4,139.4,135.3,142.1,158.9,166.7,172.9,174.4,175.3,167.8,149.5,146.5,155.2,165.6,178.1,174,129.9,156.4,162.2,147.6,166.4,145.8,181,175.1,165.4,162.5,131,164.7,174.6,164.7,169.2,175.1,174,172.6,174.5,177.3,176.2,178.9,179,174.2,170.9,186.6,181.9,191.2,180.8,178,178.2,183.5,189.6,145.9,159.2,176.4,181.5,154.5,148,151.5,151.5,159.4,187.5,180.1,136.5,133.2,153.9,147.6,155.3,139.4,148.2,142.1,138.1,143.6,144.5,146.7,140.7,141.5,141.7,140.1,140.6,142.2,150.4,153,179.2,156.6,154.6,163.7,169.1,168.7,178.9,170.2,223.7,231.9,180.8,193,240.3,249.1,201.1,233.1,207.3,251.3,233.8,226.1,232,183.5,191.9,177.1,183.2,198.1,224.8,229.6,185.2,177.7,166.5,190.4,200.1,188.9,188.2,156.2,151.1,153.4,148.5,162.8,201.3,165.5,189,184.2,151.4,133.8,143.3,150.4,155.8,155.3,199.2,152.2,161,162.3,162.4,162.1,166.9,176.3,235.3,143.2,182.2,165.6,160.6,157.3,148.1,134.8,149,147.4,143.2,148.8,140.7,136.9,137.5,144,153.6,158.6,152.3,153.7,152.9,144.2,154.7,154.7,150.5,150,146,140.1,138.6,133.6,137.5,144.9,150.4,144.2,139.3,136.3,157.9,170.2,194.6,203.6,184.5,169.7,166.1,199.6,194.1,195.1,194.9,200.4,158.4,139.5,180.6,190.8,189.9,197.2,197.7,180.5,160.4,193.2,194.3,196.6,194.4,201.8,195.4,195.3,204.2,204.3,203.4,204.6,222.6,202.2,199.3,213.9,215.3,227.2,233.1,232.8,228.7,227.5,240.7,236.9,239.8,239.4,239.9,247.4,237.3,247.7,247.4,242.7,238.5,250.6,240.5,237.8,246.5,250.3,236.9,233.8,231.1,226.4,222.7,237.6,236.3,248.8,248.4,251.9,239.4,237.1,251.5,238.6,239.9,255.2,243.8,239.1,237.7,249.5,250.8,244.2,243.4,242.7,240.7,236.3,251.6,265,249.7,266.4,268.8,248.2,200.5,239.9,234.4,251.2,249.6,249.7,233.3,227.7,267.5,266.6,264.2,292.6,279.4,235.3,204.9,261.5,273.9,237.1,259,216.6,215.9,210.7,224.4,234.7,257.6,206.6,239.1,207.5,188.9,203.1,200.5,184.7,194.1,200.8,214,255.3,279.5,262.2,292,254.8,238.7,208.9,196.9,208.2,210.4,214.2,219.4,219.2,229,211.6,249,246.6,245.9,265.6,224.3,235.2,202.1,210,214,211,216.3,214.7,181.4,170.4,182.8,196.3,215,202.9,215.2,208.4,189,195.4,234.3,199.1,231.6,195.4,215.4,184.2,180.8,192.5,179.6];
+const hfoD='1126,1127,1128,1201,1202,1203,1204,1205,1208,1209,1210,1211,1212,1215,1216,1217,1218,1219,1222,1223,1224,1229,1230,1231,0102,0105,0106,0107,0108,0109,0112,0113,0114,0115,0116,0119,0120,0121,0122,0123,0126,0127,0128,0129,0130,0202,0203,0204,0205,0206,0209,0210,0211,0212,0213,0216,0217,0218,0219,0220,0223,0224,0225,0226,0227,0302,0303,0304,0305,0306,0309,0310,0311,0312,0313,0316,0317,0318,0319,0320,0323,0324,0325,0326,0327,0330,0331,0401,0402,0407,0408,0409,0410,0413,0414,0415,0416,0417,0420,0421,0422,0423,0424,0427,0428,0429,0430,0501,0505,0506,0507,0508,0511,0512,0513,0514,0515,0518,0519,0520,0521,0522,0526,0527,0528,0529,0601,0602,0603,0604,0605,0608,0609,0610,0611,0612,0615,0616,0617,0618,0619,0622,0623,0624,0625,0626,0629,0630,0701,0702,0703,0706,0707,0708,0709,0710,0713,0714,0715,0716,0717,0720,0721,0722,0723,0724,0727,0728,0729,0730,0731,0803,0804,0805,0806,0807,0810,0811,0812,0813,0814,0817,0818,0819,0820,0821,0824,0825,0826,0827,0828,0901,0902,0903,0904,0907,0908,0909,0910,0911,0914,0915,0916,0917,0918,0921,0922,0923,0924,0925,0928,0929,0930,1001,1002,1005,1006,1007,1008,1009,1012,1013,1014,1015,1016,1019,1020,1021,1022,1023,1026,1027,1028,1029,1030,1102,1103,1104,1105,1106,1109,1110,1111,1112,1113,1116,1117,1118,1119,1120,1123,1124,1125,1126'.split(',');
+const hfoV=[305.5,309.7,309.6,309.5,309.4,308,302.9,302,297.5,289.2,287.2,284.6,285.1,285.1,283.7,292.5,293,296.3,303.7,303.2,304,297.4,292,296.8,282.2,285.5,285.3,279.9,274.7,288.4,283.5,298.3,302.7,292.4,294.7,291.7,293.4,292,293.4,304,296.4,299.1,301.6,314.1,322.1,302.4,304.4,304.5,303,307.6,310.5,308.9,311.9,301.8,301.8,307.6,302.6,317.2,327.3,323.8,327.3,326.4,329.8,330.8,330.9,381.6,431.1,407.5,431,482.9,515.6,448.7,480.6,504.4,510.1,519.3,506.5,545.2,558.2,567.8,532.3,526.7,509,542.4,548.9,554.1,546.8,512.2,553.3,550.1,489.1,497.6,485,498.4,479.3,475.2,479.2,446.3,454.7,477.9,484.5,492.4,500.9,511.2,520.2,537.8,522.9,523.5,558.2,517.7,506.8,524.3,528.8,547.6,536.2,526.2,541.9,552.5,547.6,522,531.7,517.5,506.1,485.8,492.9,475.6,502.4,486.5,499,482.4,477.6,489.5,468.4,478.5,486,454.5,431,413.6,419.4,413.6,427.5,417.3,416.8,402.8,409.5,394.5,408.9,409.5,402.8,396.4,400.8,403,406.5,432.7,423.6,424,447.2,457.2,462.2,466,477.5,480.1,489.7,499.6,522.7,511.1,480,460.5,484.8,478.9,475.8,462.1,442.8,428.2,424.7,431.8,435.3,438.2,442.5,444.3,446.8,453.9,476.6,470.8,462.9,466.9,458.7,447,454.5,449,452.2,476.3,483,480,474.2,484,489.6,505.9,519.2,524.6,534.1,541,526.2,522.3,527.1,509.1,510.3,530,545.3,532.9,525.8,508.1,519,528.3,521.9,537,524.4,539.8,573.1,562.5,570,571.9,573.6,572,571.4,571.4,561.7,577.2,593.1,611.8,615.1,594.8,610,582.4,601.7,546.7,528,500.5,497.1,504,490.5,493.5,505,507,513.5,502.6,500.6,495.7,498.5,489.7,453.4,443.9,444.5,454.1];
+const damFan='157.8 180.5 193.1 208.3 231|157.4 182.8 195.5 208.1 233.5|159.3 184.6 197.3 212.5 240.3|157.7 183 198.3 213.5 241.4|157.6 185.7 201 213.7 241.8|157.4 185.7 201.2 216.7 247.6|153.1 184 201.9 217.3 245.6|153.4 184.2 202.2 217.6 248.4|148.4 184.6 202.7 218.2 251.9|153.9 187.6 203.1 221.2 254.8|154.9 188.6 204.1 222.3 261.2|152.3 186.4 204.7 223.1 259.8|155.7 186.7 204.8 222.9 261.6|155.2 186.5 207.4 225.7 264.8|152.2 186.1 207 225.2 264.3|152.4 188.9 207.2 225.5 264.6|152.5 189.2 207.6 225.9 262.7|153.1 189.6 207.9 226.2 265.4|149.1 188.9 207.4 225.9 268.3|150.4 187.5 208.8 224.7 264.6|150.4 190.3 208.9 227.5 264.7|150.8 188.3 207 225.7 268.5|154.4 189.3 208 229.4 269.6|155.2 190.3 209.2 230.8 274|157.3 189.6 208.5 227.4 270.5|153.7 188.9 207.9 229.5 270.1|157.9 189.7 208.3 229.5 272|156.8 191.4 210 231.3 271.3|152.9 189.1 211.4 230.8 275.4|151.7 191.9 210.7 232.1 277.7';
+const hfoFan='432.3 445.9 453.9 462.5 477.3|432.3 445.9 453.9 462.5 477.3|432.3 445.9 453.9 462.5 477.3|423.2 442.6 453.5 465.1 485.1|415.9 439.3 453.3 467.3 492|411.1 436 451.9 469.9 498.9|404.7 432.4 451 470.2 503.7|399.7 430.2 450.6 472.5 507.4|399.7 430.2 450.6 472.5 507.4|399.7 430.2 450.6 472.5 507.4|394.5 428.8 449.6 471.9 515.1|389.8 425.4 449.7 473.9 516.3|387.1 424.7 450.1 475.4 516.9|383.6 422.7 449.3 476.7 522.9|379.7 421.8 449.6 477.5 525.9|379.7 421.8 449.6 477.5 525.9|379.7 421.8 449.6 477.5 525.9|378.1 419 449.6 478.5 527.5|374.5 418.4 448.5 480.3 530.7|372.3 416.9 447.4 480.4 534.8|371.9 415.4 448 481.4 534|369.8 414.5 447.3 481.8 538.3|369.8 414.5 447.3 481.8 538.3|369.8 414.5 447.3 481.8 538.3|367.6 413.5 446.6 482.3 536.6|364 412.1 446.5 482.6 541|362.9 411.6 445.5 482 542|358.4 409.1 445 479.9 540.3|354.9 407.3 443.7 481 547.5|354.9 407.3 443.7 481 547.5';
+const day=(iso,n)=>{const d=new Date(iso+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d};
+const MON=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const damPts=dam.map((v,i)=>[day('2025-11-26',i),v]);
+let yr=2025,prevM=0;
+const hfoPts=hfoD.map((md,i)=>{const m=+md.slice(0,2);if(m<prevM)yr++;prevM=m;return[new Date(Date.UTC(yr,m-1,+md.slice(2))),hfoV[i]]});
+const fanRows=s=>s.split('|').map((r,i)=>[day('2026-11-27',i),...r.split(' ').map(Number)]);
+const nice=n=>{const p=10**Math.floor(Math.log10(n));for(const m of[1,2,2.5,5,10])if(m*p>=n)return m*p};
+const eur=v=>'€'+Math.round(v).toLocaleString('en-US');
+function fanChart(id,pts,fanStr,col){
+  const s=document.getElementById(id);
+  const fd=fanRows(fanStr);
+  const from=day('2026-06-01',0);
+  const hist=pts.filter(p=>p[0]>=from);
+  const draw=()=>{
+    const W=s.clientWidth,H=s.clientHeight;if(!W||!H)return;
+    const narrow=W<520,L=narrow?34:44,R=10,T=12,B=26;
+    const x0=hist[0][0].getTime(),x1=fd[fd.length-1][0].getTime();
+    let lo=Infinity,hi=-Infinity;
+    for(const p of hist){lo=Math.min(lo,p[1]);hi=Math.max(hi,p[1])}
+    for(const r of fd){lo=Math.min(lo,r[1]);hi=Math.max(hi,r[5])}
+    const step=nice((hi-lo)/(narrow?4:5));lo=Math.floor(lo/step)*step;hi=Math.ceil(hi/step)*step;
+    const X=t=>L+(t-x0)/(x1-x0)*(W-L-R),Y=v=>T+(hi-v)/(hi-lo)*(H-T-B);
+    const last=hist[hist.length-1];
+    const P=p=>X(p[0].getTime()).toFixed(1)+','+Y(p[1]).toFixed(1);
+    const band=(a,b)=>{const top=[last,...fd.map(r=>[r[0],r[b]])];const bot=fd.map(r=>[r[0],r[a]]).reverse().concat([last]);return 'M'+top.concat(bot).map(P).join('L')+'Z'};
+    let g='';
+    for(let v=lo;v<=hi+1e-9;v+=step)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${L-6}" y="${Y(v)+4}" text-anchor="end">${v}</text>`;
+    for(let m=5;m<=11;m++){if(narrow&&m%2)continue;const t=Date.UTC(2026,m,1);g+=`<text x="${X(t)}" y="${H-6}" text-anchor="middle">${MON[m]}</text>`}
+    const xa=X(last[0].getTime());
+    g+=`<line x1="${xa}" x2="${xa}" y1="${T}" y2="${H-B}" stroke="var(--ink)" stroke-dasharray="3 3"/>`;
+    g+=`<path d="${band(1,5)}" fill="${col}" opacity=".22"/><path d="${band(2,4)}" fill="${col}" opacity=".4"/>`;
+    g+=`<path d="M${hist.map(P).join('L')}" fill="none" stroke="var(--ink)" stroke-width="1.4"/>`;
+    g+=`<path d="M${[last,...fd.map(r=>[r[0],r[3]])].map(P).join('L')}" fill="none" stroke="${col}" stroke-width="2.2"/>`;
+    g+=`<text x="${xa-6}" y="${T+12}" text-anchor="end">26 Nov</text>`;
+    s.innerHTML=g;
+  };
+  const fanObserver=new ResizeObserver(draw);fanObserver.observe(s);
+}
+fanChart('fDam',damPts,damFan,'var(--pow)');
+fanChart('fHfo',hfoPts,hfoFan,'var(--oil)');
+const sets=[
+  {min:-6000000,w:275000,c:[0,1,0,0,1,0,1,2,4,2,5,5,3,10,14,24,35,45,68,96,100,110,87,96,81,50,48,33,26,11,11,6,5,3,2,3,2,0,1,2],col:'var(--hedge)',line:'var(--plantline)',v:-1868425,name:'Unhedged VaR',lab:'−€1.87M',side:'left'},
+  {min:-6000000,w:275000,c:[0,0,0,0,0,0,0,0,0,0,1,0,0,3,3,6,6,16,47,88,168,189,178,138,75,43,18,11,2,2,3,1,0,0,0,0,0,0,1,0],col:'var(--pow)',line:'var(--pow)',v:-949879,name:'Fully hedged VaR',lab:'−€0.95M',side:'right'}];
+const hs=document.getElementById('fHist');
+const drawHist=()=>{
+  const W=hs.clientWidth,H=hs.clientHeight;if(!W||!H)return;
+  const L=10,R=10,T=52,B=44,x0=-6e6,x1=5e6;
+  const dens=sets.map(st=>st.c.map(n=>n/st.w));
+  const ymax=Math.max(...dens.flat());
+  const X=v=>L+(Math.max(x0,Math.min(x1,v))-x0)/(x1-x0)*(W-L-R),Y=d=>T+(1-d/ymax)*(H-T-B);
+  let g='';
+  for(let v=-6;v<=5;v+=W<520?2:1)g+=`<text x="${X(v*1e6)}" y="${H-B+18}" text-anchor="middle">${v}</text><line x1="${X(v*1e6)}" x2="${X(v*1e6)}" y1="${H-B}" y2="${H-B+4}" stroke="var(--ink)"/>`;
+  g+=`<line x1="${L}" x2="${W-R}" y1="${H-B}" y2="${H-B}" stroke="var(--ink)"/>`;
+  sets.forEach((st,k)=>{
+    let d=`M${X(st.min)},${Y(0)}`;
+    st.c.forEach((n,i)=>{const a=X(st.min+i*st.w),b=X(st.min+(i+1)*st.w),y=Y(dens[k][i]);d+=`L${a},${y}L${b},${y}`});
+    d+=`L${X(st.min+st.c.length*st.w)},${Y(0)}Z`;
+    g+=`<path d="${d}" fill="${st.col}" opacity="${k?0.55:0.45}"/>`;
+  });
+  sets.forEach(st=>{
+    const x=X(st.v),left=st.side==='left',dx=left?-6:6,anchor=left?'end':'start';
+    g+=`<line x1="${x}" x2="${x}" y1="${T-8}" y2="${H-B}" style="stroke:${st.line}" stroke-width="3" stroke-dasharray="7 4"/>`;
+    g+=`<text x="${x+dx}" y="${T-34}" text-anchor="${anchor}" style="fill:${st.line};font-weight:700">${st.name}</text>`;
+    g+=`<text x="${x+dx}" y="${T-14}" text-anchor="${anchor}" style="fill:${st.line};font-weight:800;font-size:18px">${st.lab}</text>`;
+  });
+  g+=`<line x1="${X(0)}" x2="${X(0)}" y1="${T}" y2="${H-B}" stroke="var(--ink)" stroke-width="1"/>`;
+  g+=`<text x="${X(0)+6}" y="${H-B-8}">rises →</text><text x="${X(0)-6}" y="${H-B-8}" text-anchor="end">← falls</text>`;
+  g+=`<text x="${(L+W-R)/2}" y="${H-4}" text-anchor="middle">10-day change in value (€M)</text>`;
+  hs.innerHTML=g;
+};
+const histObserver=new ResizeObserver(drawHist);histObserver.observe(hs);
+const lad=[['Jan',47628,-26040,21588],['Feb',40320,-23520,16800],['Mar',41596,-26005,15591]];
+const lmax=50000,pct=v=>Math.abs(v)/lmax*50;
+document.getElementById('lad').innerHTML=lad.map(([m,gen,sold,net])=>`<div class="lrow"><b>${m} 27</b><div class="lbar"><span class="seg" style="left:50%;width:${pct(gen)}%;background:var(--pow)"></span><span class="seg" style="right:50%;width:${pct(sold)}%;background:var(--hedge)"></span><span class="axis"></span><span class="net" style="left:${50+pct(net)}%"></span></div><span class="lval">${net.toLocaleString('en-US')} MWh</span></div>`).join('')+'<p class="small mute">Plant 47,628 / 40,320 / 41,596 MWh, sales 26,040 / 23,520 / 26,005 MWh, net 53,980 MWh. HFO, net tonnes still to buy: −7,975 / −6,572 / −6,592 t in January, February and March (F5 −30,139 t, F4 +9,000 t). The screen labels the HFO column MWh although the values are tonnes.</p>';
+const st=[['DAM −30%, Q1-27',-6980829,-2908820],['DAM +40%, January 2027',3422101,1551127],['DAM −€50/MWh, Q1-27',-6477225,-2698975],['HFO +30%, Q1-27',-4106113,-2879949],['Replay 29 Oct – 8 Nov 2026',-6501293,-2184189]];
+const smax=8.5e6,sp=v=>Math.abs(v)/smax*50,pos=v=>v<0?`right:50%`:`left:50%`;
+document.getElementById('st').innerHTML=st.map(([n,g,b])=>`<div class="srow"><span>${n}</span><div class="sbar"><span class="axis"></span><span class="b g" style="${pos(g)};width:${sp(g)}%"></span><span class="b k" style="${pos(b)};width:${sp(b)}%"></span></div><span class="sval"><span class="mute">${(g/1e6).toFixed(2)}</span><br><b>${(b/1e6).toFixed(2)} €M</b></span></div>`).join('')+'<p class="small mute" style="margin-top:8px">Per deal, DAM −30%: P1 −€6,980,829, P2 +€2,326,862, P3 +€1,745,147. DAM +40% in January: P1 +€3,422,101, P2 −€1,069,128, P3 −€801,846. DAM −€50: P1 −€6,477,225, P2 +€2,159,000, P3 +€1,619,250. HFO +30%: F5 −€4,106,113, F4 +€1,226,164. Replay: P1 −€8,344,729, P2 +€2,781,480, P3 +€2,086,110, F5 +€1,843,436, F4 −€550,485. The power sales do not help against the HFO shock, and the HFO purchase does not help against the DAM shocks.</p>';
+}
+</script>
+</body>
+</html>
