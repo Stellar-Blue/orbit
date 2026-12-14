@@ -101,6 +101,8 @@ export interface MyDataSyncResult {
   cancellations: number;
   invoicesCreated: number;
   invoicesUpdated: number;
+  /** Imported invoices that took over their matching draft instead of creating a new row. */
+  draftsLinked: number;
   unmatchedAfm: number;
   skippedErrors: number;
   lastCompletedMark: number;
@@ -204,6 +206,7 @@ export async function syncIssuedInvoices(admin: SupabaseClient, options?: { vatN
     cancellations: 0,
     invoicesCreated: 0,
     invoicesUpdated: 0,
+    draftsLinked: 0,
     unmatchedAfm: 0,
     skippedErrors: 0,
     lastCompletedMark: 0,
@@ -391,8 +394,57 @@ export async function syncIssuedInvoices(admin: SupabaseClient, options?: { vatN
         const invMarks = invRows.map(r => String(r.mark));
         const { data: existingInv } = await admin.from('invoices').select('mark').in('mark', invMarks);
         const existingInvMarks = new Set((existingInv || []).map(r => String(r.mark)));
-        const toInsert = invRows.filter(r => !existingInvMarks.has(String(r.mark)));
+        const newRows = invRows.filter(r => !existingInvMarks.has(String(r.mark)));
         const toUpdate = invRows.filter(r => existingInvMarks.has(String(r.mark)));
+
+        // A draft prepared in the app (links, lines, billing period) becomes the issued invoice
+        // instead of the import creating a second, unlinked row next to it.
+        const { data: openDrafts, error: draftErr } = newRows.length === 0
+          ? { data: [], error: null }
+          : await admin.from('invoices')
+            .select('id, counterparty_id, direction, type, net, invoice_number')
+            .eq('status', 'draft')
+            .is('mark', null)
+            .in('counterparty_id', [...new Set(newRows.map(r => r.counterparty_id))]);
+        if (draftErr) throw draftErr;
+        const draftMatch = matchImportedToDrafts(newRows, (openDrafts || []) as DraftCandidate[]);
+        draftMatch.ambiguous.forEach(r => {
+          void logMyData(admin, 'warn', 'Several drafts match an imported invoice; none linked',
+            `mark=${r.mark} number=${r.invoice_number} counterparty=${r.counterparty_id} net=${r.net}`, Number(r.mark));
+        });
+        const linkedMarks = new Set<string>();
+        await runBatched([...draftMatch.matches.entries()], 15, async ([mark, draft]) => {
+          const r = newRows.find(row => row.mark === mark)!;
+          const { data: updated, error } = await admin.from('invoices').update({
+            invoice_number: r.invoice_number,
+            mark: r.mark,
+            qr_url: r.qr_url,
+            type: r.type,
+            issue_date: r.issue_date,
+            due_date: r.due_date,
+            currency: r.currency,
+            fx_rate: r.fx_rate,
+            net: r.net,
+            vat_amount: r.vat_amount,
+            vat_rate: r.vat_rate,
+            gross: r.gross,
+            gross_eur: r.gross_eur,
+            status: r.status,
+            missing_document: false,
+          }).eq('id', draft.id).eq('status', 'draft').is('mark', null).select('id');
+          if (error || !updated || updated.length === 0) {
+            // e.g. a manual invoice already holds the myDATA number, or the draft was issued
+            // meanwhile: import it the usual way.
+            void logMyData(admin, 'warn', 'Linking an imported invoice to its draft failed',
+              `mark=${r.mark} draft=${draft.id} (${draft.invoice_number}): ${error?.message ?? 'the draft was changed meanwhile'}`, Number(r.mark));
+            return;
+          }
+          linkedMarks.add(mark);
+          base.draftsLinked += 1;
+          void logMyData(admin, 'info', 'Imported invoice linked to its draft',
+            `mark=${r.mark} number=${r.invoice_number} draft=${draft.id} (${draft.invoice_number})`, Number(r.mark));
+        });
+        const toInsert = newRows.filter(r => !linkedMarks.has(r.mark));
 
         if (toInsert.length > 0) {
           // Single batched upsert: manually-registered invoices with the same
@@ -417,8 +469,8 @@ export async function syncIssuedInvoices(admin: SupabaseClient, options?: { vatN
                 type: r.type,
                 issue_date: r.issue_date,
                 due_date: r.due_date,
-                period_from: r.issue_date,
-                period_to: r.due_date,
+                // The period is set on first import only: a draft's or hand-corrected billing
+                // period must survive later syncs.
                 currency: r.currency,
                 net: r.net,
                 vat_amount: r.vat_amount,
@@ -461,7 +513,7 @@ export async function syncIssuedInvoices(admin: SupabaseClient, options?: { vatN
       }).eq('id', 1);
     }
     await logMyData(admin, 'info', 'Sync completed',
-      `pages=${pages} docsImported=${base.docsImported} invoicesCreated=${base.invoicesCreated} cancellations=${base.cancellations} unmatchedAfm=${base.unmatchedAfm} counterparties=${seenCounterparties.size} cursor=${cursor}${targetVat ? ` targetedVat=${targetVat}` : ''}`);
+      `pages=${pages} docsImported=${base.docsImported} invoicesCreated=${base.invoicesCreated} draftsLinked=${base.draftsLinked} cancellations=${base.cancellations} unmatchedAfm=${base.unmatchedAfm} counterparties=${seenCounterparties.size} cursor=${cursor}${targetVat ? ` targetedVat=${targetVat}` : ''}`);
 
     return { ...base, ran: true, pages, lastCompletedMark: cursor };
   } catch (e) {
@@ -479,6 +531,43 @@ async function runBatched<T>(items: T[], batchSize: number, fn: (item: T) => Pro
 }
 
 // Shape of an invoices-registry row mirrored from an AADE document.
+export interface DraftCandidate {
+  id: string;
+  counterparty_id: string;
+  direction: string;
+  type: string | null;
+  net: number | string;
+  invoice_number: string;
+}
+
+/**
+ * Pairs each newly imported invoice with the one open draft (no MARK) of the same counterparty,
+ * direction and type whose net is the same to the cent. Zero or several candidates: no pair, and
+ * several are reported as ambiguous. A draft is never given to two imports.
+ */
+export function matchImportedToDrafts(
+  rows: Array<Pick<InvoiceRowRec, 'mark' | 'counterparty_id' | 'direction' | 'type' | 'net' | 'invoice_number'>>,
+  drafts: DraftCandidate[],
+): { matches: Map<string, DraftCandidate>; ambiguous: typeof rows } {
+  const cents = (value: number | string) => Math.round(Number(value) * 100);
+  const candidatesOf = (row: (typeof rows)[number]) => drafts.filter(draft =>
+    draft.counterparty_id === row.counterparty_id &&
+    draft.direction === row.direction &&
+    (draft.type || 'invoice') === row.type &&
+    cents(draft.net) === cents(row.net));
+  const matches = new Map<string, DraftCandidate>();
+  const ambiguous: typeof rows = [];
+  const claimedBy = new Map<string, number>();
+  rows.forEach(row => candidatesOf(row).forEach(draft => claimedBy.set(draft.id, (claimedBy.get(draft.id) || 0) + 1)));
+  rows.forEach(row => {
+    const candidates = candidatesOf(row);
+    // Two imports of the same amount wanting one draft are as unclear as one import with two drafts.
+    if (candidates.length === 1 && claimedBy.get(candidates[0].id) === 1) matches.set(row.mark, candidates[0]);
+    else if (candidates.length > 0) ambiguous.push(row);
+  });
+  return { matches, ambiguous };
+}
+
 interface InvoiceRowRec {
   direction: 'outgoing' | 'incoming';
   counterparty_id: string;
