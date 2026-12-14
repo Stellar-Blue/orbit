@@ -190,6 +190,11 @@ export function ContractProjectsTab({ contract }: { contract: Contract }) {
                           actual {p.actual_start_on ? formatDate(p.actual_start_on) : '—'} → {p.actual_end_on ? formatDate(p.actual_end_on) : 'ongoing'}
                         </span>
                       )}
+                      {p.notes && (
+                        <span className="text-[10px] italic text-slate-500 max-w-xs truncate" title={p.notes}>
+                          {p.notes}
+                        </span>
+                      )}
                     </div>
                     <div className="flex items-center gap-1 shrink-0">
                       <button
