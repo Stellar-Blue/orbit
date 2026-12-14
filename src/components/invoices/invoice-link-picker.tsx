@@ -4,6 +4,7 @@ import React, { useMemo } from 'react';
 import { FileText, FolderKanban, X } from 'lucide-react';
 import { SearchableSelect } from '@/components/ui/searchable-select';
 import { buildInvoiceLinks } from '@/lib/invoice-links';
+import { formatMoney } from '@/lib/currency';
 import type { Contract, Project } from '@/lib/types';
 
 export interface InvoiceLinkSelection {
@@ -58,6 +59,9 @@ export const InvoiceLinkPicker: React.FC<InvoiceLinkPickerProps> = ({
     .map(id => projects.find(project => project.id === id))
     .filter((project): project is Project => Boolean(project));
 
+  /** The CR amount (budget value), shown next to the project so the invoice amount can be checked. */
+  const crAmount = (project: Project) => (project.budget_value ? ` · ${formatMoney(project.budget_value)}` : '');
+
   const apply = (next: { contractIds: string[]; projectIds: string[] }) => onChange(buildInvoiceLinks({ ...next, projects }));
 
   const addToken = (token: string) => {
@@ -82,7 +86,7 @@ export const InvoiceLinkPicker: React.FC<InvoiceLinkPickerProps> = ({
       .map(({ project, contract }) => ({
         value: `p:${project.id}`,
         label: project.name,
-        description: contract ? contract.reference : project.id,
+        description: `${contract ? contract.reference : project.id}${crAmount(project)}`,
         hint: 'Project',
         keywords: `${project.code || ''} ${contract?.reference || ''} project change request`,
       })),
@@ -133,6 +137,7 @@ export const InvoiceLinkPicker: React.FC<InvoiceLinkPickerProps> = ({
             >
               <FolderKanban className="w-2.5 h-2.5" />
               <span className="max-w-[14rem] truncate">{project.code ? `${project.code} · ` : ''}{project.name}</span>
+              {project.budget_value ? <span className="font-mono whitespace-nowrap">{formatMoney(project.budget_value)}</span> : null}
               <button
                 type="button"
                 aria-label={`Unlink ${project.name}`}
