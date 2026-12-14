@@ -11,8 +11,8 @@ import { formatMoney } from '@/lib/currency';
  *
  * Every contract contributes a row for its own charges, mirroring the Excel revenue budget, plus a
  * single change-request row that rolls up every linked project: each project's budget value is
- * spread evenly over its own planned (or actual) delivery window, and the row keeps a per-month
- * breakdown so the grid can name the projects behind a cell. A contract without projects has no
+ * due in full the month after its planned end, and the row keeps a per-month breakdown so the grid
+ * can name the projects behind a cell. A contract without projects has no
  * change-request row.
  */
 
@@ -347,11 +347,11 @@ export interface ContractProjectSchedule {
 }
 
 /**
- * One entry per change request (project) under the contract. Each project's budget value is spread
- * evenly across the months it is planned (or actually ran) for, clamped to the contract's own
- * effective window; the last month absorbs the rounding remainder so the entry's total equals the
- * project value. A project without a budget value still gets an entry (with empty months) so the CR
- * is visible, and archived projects are dropped.
+ * One entry per change request (project) under the contract. A change request is invoiced once its
+ * work is finished, so the whole budget value lands on the month after its planned end (actual end
+ * when there is no plan, the contract's end when there is neither). Recognition, cashflow and the
+ * invoices' expected amounts all read this one month. A project without a budget value still gets
+ * an entry (with empty months) so the CR is visible, and archived projects are dropped.
  */
 export function contractProjectSchedules(
   contract: Contract,
@@ -371,19 +371,8 @@ export function contractProjectSchedules(
       const value = Number(project.budget_value) || 0;
       if (value <= 0) return { project, months };
 
-      const projectStart = toMonthKey(project.starts_on) || toMonthKey(project.actual_start_on) || window.startKey;
-      const projectEnd = toMonthKey(project.ends_on) || toMonthKey(project.actual_end_on) || window.endKey;
-      const startKey = projectStart < window.startKey ? window.startKey : projectStart;
-      const endKey = projectEnd > window.endKey ? window.endKey : projectEnd;
-      const projectMonths = monthKeysBetween(startKey, endKey);
-      if (projectMonths.length === 0) return { project, months };
-
-      const perMonth = round2(value / projectMonths.length);
-      projectMonths.forEach((key, index) => {
-        months[key] = index === projectMonths.length - 1
-          ? round2(value - perMonth * (projectMonths.length - 1))
-          : perMonth;
-      });
+      const plannedEndKey = toMonthKey(project.ends_on) || toMonthKey(project.actual_end_on) || window.endKey;
+      months[addMonths(plannedEndKey, 1)] = round2(value);
       return { project, months };
     });
 }
@@ -538,13 +527,13 @@ export function buildRevenueSchedule(
     const projectSchedules = contractProjectSchedules(contract, projects);
 
     // One row for all of the contract's change requests. Each month keeps the projects behind it,
-    // so a cell that mixes several CRs can still say which ones it sums.
+    // so a cell that mixes several CRs can still say which ones it sums. The amount is due the month
+    // after the project ends, so cashflow does not move it onto the contract's billing cycle.
     if (projectSchedules.length > 0) {
       const months: Record<string, number> = {};
       const projectMonths: Record<string, ProjectMonthShare[]> = {};
       projectSchedules.forEach(({ project, months: projectMonthly }) => {
-        const spread = basis === 'cashflow' ? resampleToBillingMonths(contract, projectMonthly) : projectMonthly;
-        Object.entries(spread).forEach(([key, amount]) => {
+        Object.entries(projectMonthly).forEach(([key, amount]) => {
           if (!amount) return;
           months[key] = round2((months[key] || 0) + amount);
           (projectMonths[key] ||= []).push({ project, amount });
@@ -774,27 +763,17 @@ export function explainScheduleCell(
   if (row.kind === 'project') {
     const items = contractProjectSchedules(contract, row.projects ?? [])
       .map(({ project, months }) => {
-        const keys = Object.keys(months).sort();
-        if (keys.length === 0) return null;
+        const dueKey = Object.keys(months)[0];
+        if (!dueKey) return null;
         const value = Number(project.budget_value) || 0;
-        const isLast = month === keys[keys.length - 1];
-        const perMonth = months[keys[0]];
-        const spread = keys.length === 1
-          ? [`Budget ${money(value)} lands entirely on ${monthName(keys[0])}`]
-          : [
-              `Budget ${money(value)} spread evenly over ${keys.length} months (${monthRange(keys)})`,
-              basis === 'recognition' && isLast
-                ? `last month takes the rounding remainder: ${money(value)} − ${keys.length - 1} × ${money(perMonth)} = ${money(months[month])}`
-                : `${money(value)} ÷ ${keys.length} = ${money(perMonth)} per month`,
-            ];
-        return streamItem(contract, months, month, basis, project.code ? `${project.code} · ${project.name}` : project.name, spread);
+        const description = [`Budget ${money(value)} is due on ${monthName(dueKey)}, the month after the project ends`];
+        // The due month is the same on both bases, so the cell reads it directly.
+        return streamItem(contract, months, month, 'recognition', project.code ? `${project.code} · ${project.name}` : project.name, description);
       })
       .filter((item): item is CellExplanationItem => Boolean(item));
-    const allMonths = Object.keys(row.months).sort();
     return {
       method: [
-        'Change requests: each project’s budget value is spread evenly over its planned (or actual) delivery months, inside the contract term.',
-        ...(basis === 'cashflow' ? [cashflowMethod(contract, month, allMonths, false)] : []),
+        'Change requests: each project’s budget value is due in full the month after its planned end (actual end without a plan, the contract’s end without either), on both recognition and cashflow.',
       ],
       items,
       total,

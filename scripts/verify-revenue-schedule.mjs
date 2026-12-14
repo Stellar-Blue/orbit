@@ -215,17 +215,21 @@ assert(full.rows[0].kind === 'contract' && full.rows[1].kind === 'project', 'Con
 
 const projectRow = full.rows[1];
 assert(projectRow.projects?.map(p => p.id).join(',') === 'prj-1', 'Archived projects are excluded', JSON.stringify(projectRow.projects?.map(p => p.id)));
-assert(projectRow.months['2025-03'] === 2000, 'Project value spreads evenly across its window', String(projectRow.months['2025-03']));
+assert(
+  projectRow.months['2025-09'] === 12000 && Object.keys(projectRow.months).length === 1,
+  'The whole project value is due the month after its planned end',
+  JSON.stringify(projectRow.months)
+);
 assert(yearTotalOf(projectRow.months, 2025) === 12000, 'Project row totals the project budget value', yearTotalOf(projectRow.months, 2025));
 
 // Every cell says which project its money belongs to.
-const marchShares = projectRow.projectMonths?.['2025-03'] ?? [];
+const septemberShares = projectRow.projectMonths?.['2025-09'] ?? [];
 assert(
-  marchShares.length === 1 && marchShares[0].project.id === 'prj-1' && marchShares[0].amount === 2000,
+  septemberShares.length === 1 && septemberShares[0].project.id === 'prj-1' && septemberShares[0].amount === 12000,
   'A month with a single change request names that project',
-  JSON.stringify(marchShares)
+  JSON.stringify(septemberShares)
 );
-assert(!('2025-02' in projectRow.projectMonths), 'Months before the project starts carry no project share');
+assert(!('2025-08' in projectRow.projectMonths), 'Nothing is due while the project is still running');
 
 // Projects of the same contract share one row; the month shares keep them apart.
 const overlapping = buildRevenueSchedule([contract({ lines: [monthlyLine] })], [
@@ -236,16 +240,16 @@ assert(overlapping.rows.length === 2, 'Two projects still take one change-reques
 const overlapRow = overlapping.rows[1];
 assert(overlapRow.projects.map(project => project.code).join(',') === 'CR-A,CR-B', 'The row lists its projects in start-date order');
 assert(
-  overlapRow.months['2025-01'] === 1000 && overlapRow.months['2025-04'] === 2000,
+  overlapRow.months['2025-07'] === 9000,
   'A month shared by two projects sums both',
   JSON.stringify(overlapRow.months)
 );
-const aprilShares = overlapRow.projectMonths['2025-04'];
+const julyShares = overlapRow.projectMonths['2025-07'];
 assert(
-  aprilShares.length === 2 && aprilShares[0].project.id === 'p-a' && aprilShares[0].amount === 1000 &&
-    aprilShares[1].project.id === 'p-b' && aprilShares[1].amount === 1000,
+  julyShares.length === 2 && julyShares[0].project.id === 'p-a' && julyShares[0].amount === 6000 &&
+    julyShares[1].project.id === 'p-b' && julyShares[1].amount === 3000,
   'A shared month names every project and its amount',
-  JSON.stringify(aprilShares)
+  JSON.stringify(julyShares)
 );
 assert(
   Object.entries(overlapRow.months).every(([month, total]) =>
@@ -270,7 +274,7 @@ const sixRows = buildRevenueSchedule([contract({ lines: [monthlyLine] })], sixPr
 assert(sixRows.rows.length === 2, 'Six change requests produce one contract row and one change-request row', String(sixRows.rows.length));
 assert(sixRows.rows[1].projects.length === 6, 'The change-request row carries all six projects');
 assert(yearTotalOf(sixRows.rows[1].months, 2025) === 36000, 'The single row sums every change-request budget', yearTotalOf(sixRows.rows[1].months, 2025));
-assert(sixRows.rows[1].projectMonths['2025-01'].length === 6, 'Each month names all six projects');
+assert(sixRows.rows[1].projectMonths['2025-07'].length === 6, 'Each month names all six projects');
 
 const unbudgeted = buildRevenueSchedule(
   [contract({ lines: [monthlyLine] })],
@@ -283,14 +287,15 @@ assert(
 );
 assert(Object.keys(unbudgeted.rows[1].months).length === 0, 'An unbudgeted project has no monthly amount');
 
-const remainder = buildRevenueSchedule(
+// Without a planned end, the actual end decides when the change request is due.
+const actualOnly = buildRevenueSchedule(
   [contract({ lines: [monthlyLine] })],
-  [{ id: 'prj-r', contract_id: 'cnt-1', name: 'Odd value', status: 'done', default_billable: true, budget_value: 1000, starts_on: '2025-01-01', ends_on: '2025-03-31' }]
+  [{ id: 'prj-r', contract_id: 'cnt-1', name: 'Unplanned', status: 'done', default_billable: true, budget_value: 1000, actual_start_on: '2025-01-10', actual_end_on: '2025-03-20' }]
 );
 assert(
-  yearTotalOf(remainder.rows[1].months, 2025) === 1000,
-  'Rounding remainder is absorbed by the last project month',
-  JSON.stringify(remainder.rows[1].months)
+  actualOnly.rows[1].months['2025-04'] === 1000 && Object.keys(actualOnly.rows[1].months).length === 1,
+  'Without a planned end, the value is due the month after the actual end',
+  JSON.stringify(actualOnly.rows[1].months)
 );
 
 // --- Horizon & grouping ------------------------------------------------------
@@ -315,7 +320,7 @@ assert(grouped.length === 3 && grouped[0].year === 2024 && grouped[2].months.len
 
 const totals = full.monthTotals;
 assert(totals['2025-01'] === 1000, 'Month totals combine both streams', String(totals['2025-01']));
-assert(totals['2025-03'] === 3000, 'Month totals add project revenue to contract charges', String(totals['2025-03']));
+assert(totals['2025-09'] === 13000, 'Month totals add project revenue to contract charges', String(totals['2025-09']));
 
 
 
@@ -369,7 +374,7 @@ assert(
 );
 
 // The whole grid honours the basis, project rows included.
-const cashflowProjects = [{ id: 'p-cash', contract_id: 'cnt-1', name: 'Rollout', code: 'CR-9', status: 'active', starts_on: '2025-01-01', ends_on: '2025-12-31', budget_value: 12000 }];
+const cashflowProjects = [{ id: 'p-cash', contract_id: 'cnt-1', name: 'Rollout', code: 'CR-9', status: 'active', starts_on: '2025-01-01', ends_on: '2025-07-31', budget_value: 12000 }];
 const cashGrid = buildRevenueSchedule(
   [contract({ lines: [monthlyLine], billing_cadence: 'quarterly', invoice_timing: 'start_of_period' })],
   cashflowProjects,
@@ -385,9 +390,8 @@ assert(
   cashContractRow ? Object.keys(cashContractRow.months).join(',') : 'missing'
 );
 assert(
-  cashProjectRow && Object.keys(cashProjectRow.months).join(',') === '2025-01,2025-04,2025-07,2025-10' &&
-    yearTotalOf(cashProjectRow.months, 2025) === 12000,
-  'Change-request rows follow the same billing cycles without changing their total',
+  cashProjectRow && Object.keys(cashProjectRow.months).join(',') === '2025-08' && cashProjectRow.months['2025-08'] === 12000,
+  'A change request stays due the month after its end, off the contract’s billing cycle',
   cashProjectRow ? JSON.stringify(cashProjectRow.months) : 'missing'
 );
 assert(
@@ -396,7 +400,7 @@ assert(
   cashProjectRow ? JSON.stringify(cashProjectRow.projectMonths) : 'missing'
 );
 assert(
-  cashGrid.monthTotals['2025-01'] === 6000 && cashGrid.monthTotals['2025-02'] === undefined,
+  cashGrid.monthTotals['2025-01'] === 3000 && cashGrid.monthTotals['2025-02'] === undefined,
   'Portfolio totals only count billed months in the cashflow view',
   JSON.stringify(cashGrid.monthTotals)
 );
@@ -876,7 +880,7 @@ const feeAndCrContracts = [
   contract({ id: 'cnt-trading', counterparty_id: 'cp-fi', reference: 'FI-TRADING', starts_on: '2026-01-01', ends_on: '2026-12-31',
     lines: [{ id: 'fi-2', contract_id: 'cnt-trading', name: 'Trading', unit_price: 4450, quantity: 1, unit_label: 'flat', frequency: 'monthly' }] }),
 ];
-const trainingCr = { id: 'prj-training', contract_id: 'cnt-trading', name: 'Extra training session', status: 'active', budget_value: 95, starts_on: '2026-10-01', ends_on: '2026-10-31' };
+const trainingCr = { id: 'prj-training', contract_id: 'cnt-trading', name: 'Extra training session', status: 'active', budget_value: 95, starts_on: '2026-09-01', ends_on: '2026-09-30' };
 const feeAndCrDraft = invoice({
   id: 'inv-fi', invoice_number: 'FIRST-IMAGINE-DRAFT', counterparty_id: 'cp-fi', status: 'draft',
   contract_id: 'cnt-etrm', contract_ids: ['cnt-etrm', 'cnt-trading'], project_ids: ['prj-training'],
@@ -896,16 +900,16 @@ assert(
   'An invoice billing several agreements gives each its own share, compared with its own fee',
   JSON.stringify({ etrm: etrmShare, trading: tradingShare })
 );
-// A quarterly invoice of the agreement fee plus the change request's share for those months, where
-// the change request's whole budget is larger than the fee: still fee + change request.
-const sharedRollout = { id: 'prj-rollout', contract_id: 'cnt-trading', name: 'Rollout', status: 'active', budget_value: 30000, starts_on: '2026-07-01', ends_on: '2026-12-31' };
+// A quarterly invoice of the agreement fee plus a change request that falls due in those months,
+// where the change request's budget is larger than the fee: still fee + change request.
+const sharedRollout = { id: 'prj-rollout', contract_id: 'cnt-trading', name: 'Rollout', status: 'active', budget_value: 30000, starts_on: '2026-07-01', ends_on: '2026-08-31' };
 const feeAndShare = buildInvoiceCoverage(
-  [invoice({ id: 'inv-share', counterparty_id: 'cp-fi', contract_id: 'cnt-trading', contract_ids: ['cnt-trading'], project_ids: ['prj-rollout'], period_from: '2026-07-01', period_to: '2026-09-30', net: 28350 })],
+  [invoice({ id: 'inv-share', counterparty_id: 'cp-fi', contract_id: 'cnt-trading', contract_ids: ['cnt-trading'], project_ids: ['prj-rollout'], period_from: '2026-07-01', period_to: '2026-09-30', net: 43350 })],
   feeAndCrContracts, [], [], [sharedRollout]
 );
 assert(
   feeAndShare.get('cnt-trading:2026-07')?.variance === 0,
-  'Fee plus a change request’s period share paints the agreement and matches',
+  'Fee plus a change request due in the period paints the agreement and matches',
   JSON.stringify(feeAndShare.get('cnt-trading:2026-07'))
 );
 const feeAndCrPeriods = getContractBillingPeriods(feeAndCrContracts[1], { today: new Date('2026-11-05T00:00:00'), invoices: [feeAndCrDraft] });
@@ -1625,7 +1629,7 @@ assert(
 
 // --- Excel export ------------------------------------------------------------
 // The workbook mirrors the grid: a line per stream, one column per month, a total per year.
-const exportProjects = [{ id: 'prj-x', contract_id: 'cnt-1', name: 'Rollout', code: 'CR-7', status: 'active', budget_value: 2400, starts_on: '2025-11-01', ends_on: '2026-02-28' }];
+const exportProjects = [{ id: 'prj-x', contract_id: 'cnt-1', name: 'Rollout', code: 'CR-7', status: 'active', budget_value: 2400, starts_on: '2025-11-01', ends_on: '2026-01-31' }];
 const exportSchedule = buildRevenueSchedule(
   [contract({ lines: [monthlyLine], starts_on: '2025-11-01', ends_on: '2026-02-28', service_start_date: '2025-11-01' })],
   exportProjects
@@ -1654,7 +1658,7 @@ assert(
 const changeRequestExportRow = exportTable.rows[1];
 assert(
   changeRequestExportRow.identity[2] === 'Change request' && changeRequestExportRow.identity[3] === 'CR-7 · Rollout' &&
-    changeRequestExportRow.yearTotals[2025] === 1200,
+    changeRequestExportRow.yearTotals[2026] === 2400,
   'Change requests export with their project codes',
   JSON.stringify(changeRequestExportRow.identity)
 );
@@ -1766,11 +1770,11 @@ assert(
   'A floor the group already clears is shown as not applied, on each frequency row of the group',
   JSON.stringify({ monthly: bundle, quarterly: bundleQuarterly })
 );
-const crExplanation = explainScheduleCell(recognitionGrid.rows.find(row => row.id === 'cnt-x1::projects'), '2025-05', 'recognition');
+const crExplanation = explainScheduleCell(recognitionGrid.rows.find(row => row.id === 'cnt-x1::projects'), '2025-06', 'recognition');
 assert(
   crExplanation.items.length === 1 && crExplanation.items[0].label === 'CR-1 · Rollout' &&
-    crExplanation.items[0].steps.some(step => step.includes('rounding remainder')),
-  'A change-request cell names its project and the rounding remainder',
+    crExplanation.items[0].steps.some(step => step.includes('month after the project ends')),
+  'A change-request cell names its project and says it is due the month after it ends',
   JSON.stringify(crExplanation.items)
 );
 
