@@ -940,6 +940,8 @@ export interface Project {
   ends_on?: string | null;
   actual_start_on?: string | null;
   actual_end_on?: string | null;
+  /** Free-text notes, e.g. the initial CR amount behind an after-commission budget value. */
+  notes?: string | null;
   created_at?: string;
   contract?: Contract;
   owner_profile?: Profile;

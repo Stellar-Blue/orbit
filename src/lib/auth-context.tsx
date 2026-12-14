@@ -4892,7 +4892,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       starts_on: p.starts_on || null,
       ends_on: p.ends_on || null,
       actual_start_on: p.actual_start_on || null,
-      actual_end_on: p.actual_end_on || null
+      actual_end_on: p.actual_end_on || null,
+      notes: p.notes || null
     };
     const ok = await upsertRow('projects', row);
     if (ok) setProjects(prev => prev.some(x => x.id === row.id) ? prev.map(x => x.id === row.id ? { ...x, ...row } : x) : [...prev, row as Project]);

@@ -71,6 +71,7 @@ export function ProjectDetailsPanel({ project, onSaved, showExtras = true }: { p
     budget_days: project.budget_days != null ? String(project.budget_days) : '',
     budget_value: project.budget_value != null ? String(project.budget_value) : '',
     default_billable: project.default_billable !== false,
+    notes: project.notes || '',
   });
   const [saving, setSaving] = useState(false);
   const [links, setLinks] = useState<ProjectLink[]>([]);
@@ -131,6 +132,7 @@ export function ProjectDetailsPanel({ project, onSaved, showExtras = true }: { p
         budget_days: form.budget_days ? Number(form.budget_days) : null,
         budget_value: form.budget_value ? Number(form.budget_value) : null,
         default_billable: form.default_billable,
+        notes: form.notes.trim() || null,
       });
       if (ok) {
         notifySuccess('Project details saved.', 'Project updated');
@@ -142,6 +144,7 @@ export function ProjectDetailsPanel({ project, onSaved, showExtras = true }: { p
           budget_days: form.budget_days ? Number(form.budget_days) : null,
           budget_value: form.budget_value ? Number(form.budget_value) : null,
           default_billable: form.default_billable,
+          notes: form.notes.trim() || null,
         });
       } else {
         notifyValidation({ type: 'error', title: 'Save failed', message: 'The project could not be updated.' });
@@ -335,6 +338,17 @@ export function ProjectDetailsPanel({ project, onSaved, showExtras = true }: { p
               )}
             </div>
           </div>
+        </div>
+
+        <div>
+          <label className={label}>Notes</label>
+          <textarea
+            value={form.notes}
+            onChange={e => update({ notes: e.target.value })}
+            rows={3}
+            placeholder="e.g. Initial CR amount KPMG invoices to EAC: €…"
+            className={`${field} resize-y`}
+          />
         </div>
 
         {errors.length > 0 && (
