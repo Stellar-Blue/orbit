@@ -198,7 +198,7 @@ export function IntegrationsSettings() {
       });
       const data = await res.json();
       if (data.error) flashMyData(`myDATA sync failed: ${data.error}`);
-      else flashMyData(`myDATA sync complete — ${data.docsImported ?? 0} imported, ${data.invoicesCreated ?? 0} invoices created, ${data.cancellations ?? 0} cancellations.`);
+      else flashMyData(`myDATA sync complete — ${data.docsImported ?? 0} imported, ${data.invoicesCreated ?? 0} invoices created, ${data.draftsLinked ?? 0} drafts linked, ${data.cancellations ?? 0} cancellations.`);
       await loadMyData();
     } catch {
       flashMyData('myDATA sync request failed.');
