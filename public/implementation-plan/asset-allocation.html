@@ -73,6 +73,7 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 .nom{margin:6px 0 20px}.nom>p{margin:0 0 2px;font-size:12.5px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--mute)}
 .nom .rows{margin:0}.nom .rows div{grid-template-columns:minmax(0,10em) minmax(0,1fr);gap:2px 16px;padding:7px 0;font-size:15px}
 .nom.wide .rows{grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:48px}
+.cols+p{margin-top:22px}
 @media(max-width:860px){.nom.wide .rows{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){.nom .rows div{grid-template-columns:minmax(0,1fr)}}
 .flow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:12px 0}
@@ -107,7 +108,7 @@ footer{font-size:14px;color:var(--mute)}
 <h1>Matching PPAs to sales books, and pricing what stays open</h1>
 <p class="lead">Atlas will split every bought PPA and GO contract into monthly slices, assign the slices to the sales books they cover, and price each book at the cost it carries in a bad year. In the example below, an evening block of <span id="lead-q">91</span> MW takes a retail book's transfer price from <span id="lead-itp0">108.9</span> to <span id="lead-itp1">88.6</span> €/MWh, while its expected cost rises by <span id="lead-dexp">1.0</span> €/MWh.</p>
 <nav class="scroll" aria-label="Sections">
-<a href="#problem">Problem</a><a href="#workflow">Workflow</a><a href="#cost">Cost per path</a><a href="#risk">Cost at risk</a><a href="#optimizer">Optimizer</a><a href="#later">Later years</a><a href="#go">GOs</a><a href="#transfers">Transfer deals</a><a href="#teams">Teams</a><a href="#limits">Limits</a>
+<a href="#problem">Problem</a><a href="#workflow">Workflow</a><a href="#cost">Cost per path</a><a href="#risk">Cost at risk</a><a href="#optimizer">Optimizer</a><a href="#later">Later years</a><a href="#go">GOs</a><a href="#transfers">Transfer deals</a><a href="#swaps">Swaps</a><a href="#teams">Teams</a><a href="#limits">Limits</a>
 </nav>
 </div>
 </header>
@@ -417,7 +418,67 @@ footer{font-size:14px;color:var(--mute)}
 </div>
 </section>
 
-<section class="band" id="teams">
+<section class="band" id="swaps">
+<div class="wrap">
+<h2>Swaps pass the strike to the sales book</h2>
+<div class="cols">
+<div>
+<p>When the PPAs, the customer sales and the transfers are all financial swaps, nothing is delivered and every leg settles against spot. The internal transfer is a swap at the PPA's strike, so the sales book pays the strike on its slice and the two spot legs cancel on that volume. What the book leaves open keeps paying spot, and the transfer price puts a figure on it.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>Swap in the sales book</th><th>Pays</th><th>Receives</th><th>On</th></tr></thead>
+<tbody>
+<tr><td>Customer sale (sell)</td><td>Spot</td><td>Sale price</td><td>Load MWh</td></tr>
+<tr><td>Internal transfer (buy leg)</td><td>PPA strike</td><td>Spot</td><td>Slice MWh</td></tr>
+<tr><td>What is left</td><td>Spot</td><td></td><td>Open MWh</td></tr>
+</tbody></table></div>
+</div>
+<div>
+<p>The spot legs cancel on the slice MWh, so per slot the book pays spot only on the open MWh:</p>
+<ul>
+<li>In open hours, such as the evening gap, the open MWh are positive. The book is short and pays spot.</li>
+<li>In over-hedged hours, such as midday under a solar PPA, they are negative. The book is long and receives the low midday spot.</li>
+</ul>
+<p>The internal swap's sell leg sits in the source book and offsets the parent PPA there, as in the diagram above.</p>
+</div>
+</div>
+<p>The cost of the sales book on path ω, with the open MWh from the book balance:</p>
+<div class="math">\[ C_{u,y}(\omega)=\underbrace{\sum_{s,\;m\in y} x_{s,u,m}K_sV_{s,m}(\omega)}_{\text{strike passed through}}\;+\;\underbrace{\sum_{c,\;m\in y} q_{c,u,m}P_cW_{c,m}}_{\text{candidate buys}}\;+\;\underbrace{\sum_{t\in y} r_{u,t}(\omega)\,p^{u}_t(\omega)}_{\text{open MWh at spot}} \]</div>
+<div class="nom wide"><p>Nomenclature</p><div class="rows">
+<div><b>\(x_{s,u,m}K_sV_{s,m}(\omega)\)</b><span>Strike paid on the slice: the share of the PPA's MWh times its strike, €. Uncertain only when the PPA has a volume model.</span></div>
+<div><b>\(q_{c,u,m}P_cW_{c,m}\)</b><span>Price paid for the candidate buys, €.</span></div>
+<div><b>\(r_{u,t}(\omega)\)</b><span>Open MWh in slot <em>t</em>, from the book balance: load minus slice MWh minus candidate MWh. Positive when short, negative when over-hedged.</span></div>
+<div><b>\(p^{u}_t(\omega)\)</b><span>Spot price on the book's curve, €/MWh. The customer swap and the internal swap both settle on it.</span></div>
+<div><b>Sale price</b><span>Income fixed by the customer contract. It does not change with the allocation, so it is left out of \(C\).</span></div>
+<div><b>\(x,\ q,\ K,\ V,\ P,\ W\)</b><span>As in the cost formula above.</span></div>
+</div></div>
+<p>Putting the open MWh from the book balance in gives back the cost formula above, so the swap view and the delivery view are the same cost and the optimizer needs nothing extra. A proxy slice's internal swap settles on the source's own spot price, which adds the basis term from the proxy section.</p>
+<p>Per MWh of load this gives the two prices the sell side sees:</p>
+<div class="math">\[ \text{Expected price}_{u,y}=\frac{\overline{C}_{u,y}}{\text{net load}_{u,y}},\qquad \text{ITP}_{u,y}=\frac{\text{Cost at risk}_\alpha\big(C_{u,y}\big)}{\text{net load}_{u,y}} \]</div>
+<div class="nom wide"><p>Nomenclature</p><div class="rows">
+<div><b>\(\text{Expected price}_{u,y}\)</b><span>Average cost per MWh of load over all paths, €/MWh.</span></div>
+<div><b>\(\text{ITP}_{u,y}\)</b><span>Cost per MWh in the 95% year, €/MWh. The gap to the expected price is the charge for the open hours' risk.</span></div>
+<div><b>\(\overline{C}_{u,y},\ \text{net load}_{u,y}\)</b><span>Expected cost and the year's net load, as above.</span></div>
+</div></div>
+<div class="cols">
+<div>
+<h3>Example</h3>
+<p>A sales book with 100 MWh of load takes a 70 MWh slice of a PPA at 55 €/MWh and leaves 30 MWh open. The open hours cost 120 €/MWh on average and 150 €/MWh in the 95% year. The PPA volume is fixed, so the strike part is the same on every path:</p>
+<div class="math">\[ \text{Expected price}=\frac{70\times55+30\times120}{100}=74.5\ \text{€/MWh} \]
+\[ \text{ITP}=\frac{70\times55+30\times150}{100}=83.5\ \text{€/MWh} \]</div>
+<p class="small mute">Illustrative numbers.</p>
+</div>
+<div>
+<h3>Points to know</h3>
+<ul>
+<li>A pay-as-produced PPA has different MWh on each path, so the strike part is uncertain too. Cost at risk is taken on the total cost, never part by part.</li>
+<li>A proxy slice leaves the basis between the two spot prices in the sales book.</li>
+<li>Fixing the open part as well would take a second internal swap: the trading desk sells the sales book its open MWh at the ITP against spot. The sales book would then be fully fixed and the open hours' risk would sit with the desk. This release reports the ITP and does not book it.</li>
+</ul>
+</div>
+</div>
+</div>
+</section>
+<section class="band alt" id="teams">
 <div class="wrap">
 <h2>What changes for each team</h2>
 <div class="rows">
@@ -431,7 +492,7 @@ footer{font-size:14px;color:var(--mute)}
 </div>
 </section>
 
-<section class="band alt" id="limits">
+<section class="band" id="limits">
 <div class="wrap">
 <h2>Known limits</h2>
 <div class="cols">
