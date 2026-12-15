@@ -239,7 +239,8 @@ footer{font-size:14px;color:var(--mute)}
 <div class="cols">
 <div>
 <p>The optimizer chooses every slice and candidate buy at once, for all books and years, to minimise expected cost plus λ times CVaR:</p>
-<div class="math">\[ \min_{x,\,q,\,\zeta,\,z}\ \sum_{u,y}\Big(\overline{C}_{u,y}+\lambda\big(\zeta_{u,y}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,y,\omega}\big)\Big) \]
+<div class="math">\[ \min_{x,\,q,\,o,\,\zeta,\,z}\ \sum_{u,y}\Big(\overline{C}_{u,y}+\lambda\big(\zeta_{u,y}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,y,\omega}\big)\Big) \]
+\[ +\ \textstyle\sum_{s,m} o_{s,m}\,\overline{c}_{s,m}\quad\text{left on spot} \]
 \[ \text{s.t.}\quad z_{u,y,\omega}\ge C_{u,y}(\omega)-\zeta_{u,y},\qquad z_{u,y,\omega}\ge 0 \]
 \[ \textstyle\sum_u x_{s,u,m}+o_{s,m}=1-\ell_{s,m}\quad\text{source balance} \]
 \[ \textstyle\sum_s x_{s,u,m}v_{s,t}(\omega)+\sum_c q_{c,u,m}w_{c,t}+r_{u,t}(\omega)=\text{netload}_{u,t} \]
@@ -248,7 +249,8 @@ footer{font-size:14px;color:var(--mute)}
 <h3>Rules the constraints carry</h3>
 <ul>
 <li>Any source can cover any book. When their price curves differ the slice is a proxy, and its basis stays in the book's cost.</li>
-<li>\(o_{s,m}\) is the share of a source left on spot in its own book: zero for executed deals, free for deals marked "may stay open".</li>
+<li>\(o_{s,m}\) is the share of a source left on spot in its own book: zero for executed deals, free for deals marked "may stay open". It adds its expected cost, with \(\overline{c}_{s,m}=\tfrac1N\sum_\omega\big(K_sV_{s,m}(\omega)-A_{s,m}(\omega)\big)\), but not its risk, which stays with the desk that keeps it.</li>
+<li>A source's expected cost is the same however it is split, because \(\sum_u x_{s,u,m}+o_{s,m}\) is fixed. Slices therefore go where they lower a book's CVaR, and ties keep the current transfers.</li>
 <li>\(\ell_{s,m}\) is the share already locked by transfers that stay: delivered months, and books outside this run.</li>
 <li>Over-coverage is not capped by hour. The book balance sells it at spot (negative <em>r</em>), and the risk charge prices it.</li>
 </ul>
@@ -261,7 +263,7 @@ footer{font-size:14px;color:var(--mute)}
 </div>
 <p class="cap">Click or drag on the chart to set the block. Expected cost rises by the 5 €/MWh premium; cost at risk falls until the block covers the evening gap, then rises as the book turns over-hedged.</p>
 <h3>What λ does</h3>
-<p>λ is the price of tail risk. In the example λ 0 buys nothing (<span id="pk0">0</span> MW), λ 0.03 buys <span id="pk1">55</span> MW and λ 1 buys <span id="pk2">91</span> MW, a little more than the evening gap because the block also offsets price-level risk of the open night hours. A toy case shows the same behaviour: a source that saves 1 on average but adds 1 on the worst path is taken whole at λ 0 and left out at λ 2.</p>
+<p>λ is the price of tail risk. In the example λ 0 buys nothing (<span id="pk0">0</span> MW), λ 0.03 buys <span id="pk1">55</span> MW and λ 1 buys <span id="pk2">91</span> MW, a little more than the evening gap because the block also offsets price-level risk of the open night hours. A toy case shows the same behaviour: a candidate that saves 1 on average but adds 1 on the worst path is bought in full at λ 0 and not at all at λ 2.</p>
 <h3>Size</h3>
 <p>30 sources, 5 books, 5 years and 1,000 paths give about 9,000 share variables, 25,000 CVaR rows and 9 million non-zeros. If that runs too slowly the job can use fewer paths, for example 500, and reports the effect on the metrics.</p>
 </div>
