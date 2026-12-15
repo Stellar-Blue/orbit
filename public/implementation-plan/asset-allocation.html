@@ -183,7 +183,9 @@ footer{font-size:14px;color:var(--mute)}
 <h2>The cost of a sales book on one price path</h2>
 <div class="cols">
 <div>
-<p>A sales book pays spot on its load. A PPA, physical or financial, turns the volume it covers into the strike: the buyer pays the strike on the PPA volume and earns its spot value back. That gives one formula for the cost of use <em>u</em> in calendar year <em>y</em> on simulated path ω:</p>
+<p>Every slot balances the book's MWh. PPA slices and candidate buys cover part of the load and spot takes the rest: bought when the book is short, sold when it is long. For use <em>u</em>, slot <em>t</em> in month <em>m</em> and path ω:</p>
+<div class="math">\[ \sum_s x_{s,u,m}\,v_{s,t}(\omega)+\sum_c q_{c,u,m}\,w_{c,t}+r_{u,t}(\omega)=\text{netload}_{u,t} \]</div>
+<p>The book pays the strike on its slices, the candidate price on its buys and spot on the residual <em>r</em>, for physical and financial PPAs alike. Putting <em>r</em> from the balance into the spot cost gives one formula for the cost of use <em>u</em> in calendar year <em>y</em> on path ω:</p>
 </div>
 <div>
 <p class="small mute">Indices: sources <em>s</em> (buy PPAs), candidates <em>c</em>, uses <em>u</em> (sales books), months <em>m</em>, years <em>y</em>, paths ω (N of them), delivery slots <em>t</em>.</p>
@@ -196,9 +198,10 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(V_{s,m}(\omega),\;A_{s,m}(\omega)\)</b><span>The source's MWh in the month, and its spot value on its own price curve, \(A=\sum_{t\in m} v_t(\omega)\,p^{s}_t(\omega)\). Volume varies by path when the deal has a volume model, otherwise it follows the profile.</span></div>
 <div><b>\(W_{c,m},\;B_{c,m}(\omega)\)</b><span>The same for one MW of the candidate's shape, at price \(P_c\), on the candidate's curve.</span></div>
 <div><b>\(L_{u,y}(\omega)\)</b><span>Net load at spot on the book's curve, \(\sum_t \text{netload}_{u,t}\,p^{u}_t(\omega)\). Net load is the book's sells minus the buys already in it, so nothing is covered twice.</span></div>
+<div><b>\(r_{u,t}(\omega)\)</b><span>The book's spot residual in the slot, on the book's curve: bought at spot when positive, sold at spot when negative. It follows from <em>x</em> and <em>q</em>, so the optimizer needs no variable per slot and path for it and the balance still holds exactly.</span></div>
 </div>
 <h3>Proxy slices</h3>
-<p>A source can cover a book on another price curve, for example a PPA in one bidding zone hedging load in a neighbouring one. The source earns its spot value on its own curve while the book buys its load on the book's curve. With \(A^{u}\) the same volume valued on the book's curve, the slice splits into a hedge and a basis:</p>
+<p>A source can cover a book on another price curve, for example a PPA in one bidding zone hedging load in a neighbouring one. The balance then holds per curve: the source's volume is sold at spot on its own curve and the book's load is bought at spot on the book's curve. With \(A^{u}\) the same volume valued on the book's curve, the slice splits into a hedge and a basis:</p>
 <div class="math">\[ K_sV_{s,m}-A^{s}_{s,m}=\underbrace{K_sV_{s,m}-A^{u}_{s,m}}_{\text{hedge on the book's curve}}+\underbrace{\textstyle\sum_{t\in m} v_t\big(p^{u}_t-p^{s}_t\big)}_{\text{basis}} \]</div>
 <p>All curves come from one joint simulation, so on each path the basis moves the way the two markets moved together in the history window. A proxy that tracks the book's curve badly widens the cost spread, and the optimizer takes it only when its strike pays for the extra risk.</p>
 <p>The cost is linear in the decisions <em>x</em> and <em>q</em>. The risk engine sums everything per slot once (15-minute or hourly, from the data), and the optimizer only sees one number per source, month and path. In the example above each path's cost per MWh is \(a_\omega+q\,b_\omega\), the same shape at a smaller scale.</p>
@@ -238,15 +241,16 @@ footer{font-size:14px;color:var(--mute)}
 <p>The optimizer chooses every slice and candidate buy at once, for all books and years, to minimise expected cost plus λ times CVaR:</p>
 <div class="math">\[ \min_{x,\,q,\,\zeta,\,z}\ \sum_{u,y}\Big(\overline{C}_{u,y}+\lambda\big(\zeta_{u,y}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,y,\omega}\big)\Big) \]
 \[ \text{s.t.}\quad z_{u,y,\omega}\ge C_{u,y}(\omega)-\zeta_{u,y},\qquad z_{u,y,\omega}\ge 0 \]
-\[ \textstyle\sum_u x_{s,u,m}=1-\ell_{s,m}\quad\text{executed deals} \]
-\[ \textstyle\sum_u x_{s,u,m}\le 1-\ell_{s,m}\quad\text{may stay open} \]</div>
+\[ \textstyle\sum_u x_{s,u,m}+o_{s,m}=1-\ell_{s,m}\quad\text{source balance} \]
+\[ \textstyle\sum_s x_{s,u,m}v_{s,t}(\omega)+\sum_c q_{c,u,m}w_{c,t}+r_{u,t}(\omega)=\text{netload}_{u,t} \]
+\[ \text{book balance},\qquad o_{s,m}\ge 0,\qquad r_{u,t}(\omega)\ \text{free} \]</div>
 <p>The auxiliary ζ and <em>z</em> come from Rockafellar and Uryasev (2000): CVaR equals \(\min_\zeta \zeta+\mathbb{E}[(C-\zeta)^+]/(1-\alpha)\), so the tail average becomes linear constraints and the whole problem is a linear program. The open-source HiGHS solver solves it.</p>
 <h3>Rules the constraints carry</h3>
 <ul>
 <li>Any source can cover any book. When their price curves differ the slice is a proxy, and its basis stays in the book's cost.</li>
-<li>Executed deals are fully allocated in every month; deals marked "may stay open" can keep a share unallocated.</li>
+<li>\(o_{s,m}\) is the share of a source left on spot in its own book: zero for executed deals, free for deals marked "may stay open".</li>
 <li>\(\ell_{s,m}\) is the share already locked by transfers that stay: delivered months, and books outside this run.</li>
-<li>Over-coverage is not capped by hour. It is priced through the spot value it earns back and through the risk charge.</li>
+<li>Over-coverage is not capped by hour. The book balance sells it at spot (negative <em>r</em>), and the risk charge prices it.</li>
 </ul>
 </div>
 <div>
