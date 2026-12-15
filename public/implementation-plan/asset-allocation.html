@@ -157,7 +157,6 @@ footer{font-size:14px;color:var(--mute)}
 <li>Nominations and balancing-group logistics.</li>
 <li>GO registry integration and late-issuance warnings.</li>
 <li>Moving a PPA's power slice and its GO slice together (bundling).</li>
-<li>Slices across bidding zones, and any basis term.</li>
 <li>PPA marketplace feeds (Pexapark) and battery profit sharing.</li>
 <li>Allocation across companies.</li>
 </ul>
@@ -194,10 +193,14 @@ footer{font-size:14px;color:var(--mute)}
 <div class="rows">
 <div><b>\(x_{s,u,m}\in[0,1]\)</b><span>Share of source <em>s</em> in month <em>m</em> given to use <em>u</em>. This is the slice the optimizer chooses.</span></div>
 <div><b>\(q_{c,u,m}\in[0,\bar q_c]\)</b><span>MW of candidate <em>c</em> bought for use <em>u</em> in month <em>m</em>, capped by the user's maximum.</span></div>
-<div><b>\(V_{s,m}(\omega),\;A_{s,m}(\omega)\)</b><span>The source's MWh in the month, and its spot value \(A=\sum_{t\in m} v_t(\omega)\,p_t(\omega)\). Volume varies by path when the deal has a volume model, otherwise it follows the profile.</span></div>
-<div><b>\(W_{c,m},\;B_{c,m}(\omega)\)</b><span>The same for one MW of the candidate's shape, at price \(P_c\).</span></div>
-<div><b>\(L_{u,y}(\omega)\)</b><span>Net load at spot, \(\sum_t \text{netload}_{u,t}\,p_t(\omega)\). Net load is the book's sells minus the buys already in it, so nothing is covered twice.</span></div>
+<div><b>\(V_{s,m}(\omega),\;A_{s,m}(\omega)\)</b><span>The source's MWh in the month, and its spot value on its own price curve, \(A=\sum_{t\in m} v_t(\omega)\,p^{s}_t(\omega)\). Volume varies by path when the deal has a volume model, otherwise it follows the profile.</span></div>
+<div><b>\(W_{c,m},\;B_{c,m}(\omega)\)</b><span>The same for one MW of the candidate's shape, at price \(P_c\), on the candidate's curve.</span></div>
+<div><b>\(L_{u,y}(\omega)\)</b><span>Net load at spot on the book's curve, \(\sum_t \text{netload}_{u,t}\,p^{u}_t(\omega)\). Net load is the book's sells minus the buys already in it, so nothing is covered twice.</span></div>
 </div>
+<h3>Proxy slices</h3>
+<p>A source can cover a book on another price curve, for example a PPA in one bidding zone hedging load in a neighbouring one. The source earns its spot value on its own curve while the book buys its load on the book's curve. With \(A^{u}\) the same volume valued on the book's curve, the slice splits into a hedge and a basis:</p>
+<div class="math">\[ K_sV_{s,m}-A^{s}_{s,m}=\underbrace{K_sV_{s,m}-A^{u}_{s,m}}_{\text{hedge on the book's curve}}+\underbrace{\textstyle\sum_{t\in m} v_t\big(p^{u}_t-p^{s}_t\big)}_{\text{basis}} \]</div>
+<p>All curves come from one joint simulation, so on each path the basis moves the way the two markets moved together in the history window. A proxy that tracks the book's curve badly widens the cost spread, and the optimizer takes it only when its strike pays for the extra risk.</p>
 <p>The cost is linear in the decisions <em>x</em> and <em>q</em>. The risk engine sums everything per slot once (15-minute or hourly, from the data), and the optimizer only sees one number per source, month and path. In the example above each path's cost per MWh is \(a_\omega+q\,b_\omega\), the same shape at a smaller scale.</p>
 </div>
 </section>
@@ -240,7 +243,7 @@ footer{font-size:14px;color:var(--mute)}
 <p>The auxiliary ζ and <em>z</em> come from Rockafellar and Uryasev (2000): CVaR equals \(\min_\zeta \zeta+\mathbb{E}[(C-\zeta)^+]/(1-\alpha)\), so the tail average becomes linear constraints and the whole problem is a linear program. The open-source HiGHS solver solves it.</p>
 <h3>Rules the constraints carry</h3>
 <ul>
-<li>A slice exists only when source and book sit on the same price curve.</li>
+<li>Any source can cover any book. When their price curves differ the slice is a proxy, and its basis stays in the book's cost.</li>
 <li>Executed deals are fully allocated in every month; deals marked "may stay open" can keep a share unallocated.</li>
 <li>\(\ell_{s,m}\) is the share already locked by transfers that stay: delivered months, and books outside this run.</li>
 <li>Over-coverage is not capped by hour. It is priced through the spot value it earns back and through the risk charge.</li>
@@ -370,7 +373,7 @@ footer{font-size:14px;color:var(--mute)}
 <li>Cost at risk after year one uses year one's spread and is understated.</li>
 <li>Expected cost follows the user's forward curve; the spread comes from the engine's history.</li>
 <li>The optimizer minimises CVaR because it is linear. The reported cost at risk and ITP use the 95% quantile, which is lower than CVaR.</li>
-<li>A slice never crosses price curves, so a source in one bidding zone cannot cover a book in another.</li>
+<li>The basis of a proxy slice comes from how the two curves moved together in the history window. A change in how the zones couple since then is not in it.</li>
 </ul>
 <ul>
 <li>Power and GOs are allocated separately; a PPA's GO share does not follow its power share.</li>
