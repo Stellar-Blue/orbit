@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css" integrity="sha384-n8MVd4RsNIU0tAv4ct0nTaAbDJwPJzDEaqSD1odI+WdtXRGWt2kTvGFasHpSy3SV" crossorigin="anonymous">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#ffffff,#1c1d20);--ink:light-dark(#111214,#ececee);--mute:light-dark(#53565c,#a4a7ae);--rule:light-dark(#c4c6ca,#35373c);--grid:light-dark(#eceef0,#2a2c30);--acc:light-dark(#ff4f00,#ff6a2a);--accsoft:light-dark(#ffe2d4,#3b2216);--wind:light-dark(#257de0,#338ced);--solar:light-dark(#f2a600,#d28e05);--blk:light-dark(#6a4ce2,#9887ef);--base:light-dark(#5d6b7a,#8d9bab)}
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#ffffff,#1c1d20);--ink:light-dark(#111214,#ececee);--mute:light-dark(#53565c,#a4a7ae);--rule:light-dark(#c4c6ca,#35373c);--grid:light-dark(#eceef0,#2a2c30);--acc:light-dark(#ff4f00,#ff6a2a);--accsoft:light-dark(#ffe2d4,#3b2216);--wind:light-dark(#257de0,#338ced);--solar:light-dark(#f2a600,#d28e05);--blk:light-dark(#6a4ce2,#9887ef);--base:light-dark(#5d6b7a,#8d9bab);--mix0:light-dark(#3d2a9a,#5c46cf);--mix1:light-dark(#6a4ce2,#8470ec);--mix2:light-dark(#9a86ee,#ab9cf3);--mix3:light-dark(#c9bff7,#d3cbf9)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
@@ -122,7 +122,7 @@ footer{font-size:14px;color:var(--mute)}
 <div><span>Load covered by contracts</span><b><span id="r-cov">89</span>%</b><em>of MWh · without candidate <span id="r-cov0">75</span>%</em></div>
 </div>
 <div class="panel" id="day-panel">
-<div class="legend" aria-hidden="true"><span style="color:var(--base)"><i></i><span style="color:var(--mute)">Baseload future (bought)</span></span><span style="color:var(--wind)"><i></i><span style="color:var(--mute)">Wind PPA</span></span><span style="color:var(--solar)"><i></i><span style="color:var(--mute)">Solar PPA</span></span><span style="color:var(--blk)"><i></i><span style="color:var(--mute)"><span id="legend-cand">Evening block</span> (candidate)</span></span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">Load</span></span><span style="color:var(--acc)"><i></i><span style="color:var(--mute)">Open, bought at spot</span></span></div>
+<div class="legend" aria-hidden="true"><span style="color:var(--base)"><i></i><span style="color:var(--mute)">Baseload future (bought)</span></span><span style="color:var(--wind)"><i></i><span style="color:var(--mute)">Wind PPA</span></span><span style="color:var(--solar)"><i></i><span style="color:var(--mute)">Solar PPA</span></span><span style="color:var(--blk)" id="legend-cand-item"><i></i><span style="color:var(--mute)"><span id="legend-cand">Evening block</span> (candidate)</span></span><span id="legend-mix" style="display:none"></span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">Load</span></span><span style="color:var(--acc)"><i></i><span style="color:var(--mute)">Open, bought at spot</span></span></div>
 <svg id="day" class="chart" role="img" aria-label="Average day of a retail book: a bought baseload future, wind and solar PPAs and a candidate product stacked by hour against the load line. Hours where load exceeds contracts are hatched as open."></svg>
 <div class="tip" id="day-tip"></div>
 </div>
@@ -578,12 +578,12 @@ PRODUCTS.forEach(fillStats);
 const pick=(P,lam)=>{const st=P.stats;let best=0;for(let q=1;q<=P.qmax;q++){if(st[q].mean+lam*st[q].cvar<st[best].mean+lam*st[best].cvar)best=q}return best};
 for(const P of PRODUCTS)P.picks=LAMS.map(lam=>pick(P,lam));
 /* best mix: whole-MW lots of base, peak, off-peak and evening block, chosen together */
-const MIX=[STD[0],STD[1],STD[2],PRODUCTS[0]],MIXNAMES=['base','peak','off-peak','evening block'];
+const MIX=[STD[0],STD[1],STD[2],PRODUCTS[0]],MIXNAMES=['base','peak','off-peak','evening block'],MIXLABELS=['Base','Peak','Off-peak','Evening block'];
 const mixScore=(qs,lam)=>{const c=new Float64Array(N);for(let w=0;w<N;w++){let v=a[w];for(let i=0;i<MIX.length;i++)v+=qs[i]*MIX[i].b[w];c[w]=v}c.sort();let mean=0;for(const v of c)mean+=v;mean/=N;const vaR=c[varIdx];let tail=0;for(const v of c)tail+=Math.max(v-vaR,0);return mean+lam*(vaR+tail/N/(1-ALPHA))};
 const bestMix=lam=>{let qs=MIX.map(()=>0),best=mixScore(qs,lam);const moves=[];for(let i=0;i<MIX.length;i++){const d=MIX.map(()=>0);d[i]=1;moves.push(d,d.map(v=>-v));for(let j=0;j<MIX.length;j++)if(j!==i){const e=d.slice();e[j]=-1;moves.push(e)}}
 for(const step of [16,8,4,2,1]){let moved=true;while(moved){moved=false;for(const d of moves){const t=qs.map((q,i)=>q+step*d[i]);if(t.some(q=>q<0||q>200))continue;const v=mixScore(t,lam);if(v<best-1e-9){best=v;qs=t;moved=true}}}}return qs};
 const MIXV=LAMS.map(lam=>{const qs=bestMix(lam),tot=qs.reduce((x,y)=>x+y,0);const parts=qs.map((q,i)=>q?q+' MW '+MIXNAMES[i]:'').filter(Boolean);
-const P={name:'Best mix',short:'Mix',unit:'%',axis:'% of the best mix',qmax:150,tick:50,label:'Best mix at β '+lam+': '+(tot?parts.join(', '):'buy nothing'),shape:load.map((_,h)=>MIX.reduce((x,M,i)=>x+qs[i]*M.shape[h],0)/100),b:new Float64Array(N)};
+const P={qs,name:'Best mix',short:'Mix',unit:'%',axis:'% of the best mix',qmax:150,tick:50,label:'Best mix at β '+lam+': '+(tot?parts.join(', '):'buy nothing'),shape:load.map((_,h)=>MIX.reduce((x,M,i)=>x+qs[i]*M.shape[h],0)/100),b:new Float64Array(N)};
 for(let w=0;w<N;w++){let v=0;for(let i=0;i<MIX.length;i++)v+=qs[i]*MIX[i].b[w];P.b[w]=v/100}fillStats(P);P.picks=LAMS.map(()=>tot?100:0);return P});
 const coverage=q=>{let c=0;for(let h=0;h<24;h++)c+=Math.min(load[h],BL+solar[h]+wind[h]+q*cur().shape[h]);return c/LOAD};
 const f1=v=>v.toFixed(1);
@@ -613,9 +613,12 @@ el('rect',{width:6,height:6,fill:'var(--accsoft)'},pat);el('line',{x1:0,y1:0,x2:
 const step=ymax>160?40:20;
 for(let v=0;v<=ymax;v+=step){el('line',{x1:ml,x2:ml+pw,y1:y(v),y2:y(v),stroke:'var(--grid)'},svg);txt(svg,ml-6,y(v)+4,String(v),'ax','end')}
 for(let h=0;h<=24;h+=3)txt(svg,x(h),H-8,String(h).padStart(2,'0')+':00','ax',h===0?'start':(h===24?'end':'middle'));
-const zero=wind.map(()=>0);
+const zero=wind.map(()=>0);const mixLabels=[];
 const area=(lo,up,fill)=>{let d='';for(let h=0;h<24;h++)d+=(h?'L':'M')+x(h)+','+y(up[h])+'L'+x(h+1)+','+y(up[h]);for(let h=23;h>=0;h--)d+='L'+x(h+1)+','+y(lo[h])+'L'+x(h)+','+y(lo[h]);el('path',{d:d+'Z',fill,stroke:'var(--panel)','stroke-width':1.5,'stroke-linejoin':'round'},svg)};
-area(zero,bs,'var(--base)');area(bs,w1,'var(--wind)');area(w1,s1,'var(--solar)');if(q>0)area(s1,b1,'var(--blk)');
+area(zero,bs,'var(--base)');area(bs,w1,'var(--wind)');area(w1,s1,'var(--solar)');if(q>0&&state.prod!==2)area(s1,b1,'var(--blk)');
+if(q>0&&state.prod===2){let lo=s1;cur().qs.forEach((mw,i)=>{if(!mw)return;const up=lo.map((v,h)=>v+q/100*mw*MIX[i].shape[h]);area(lo,up,'var(--mix'+i+')');
+const th=up.map((v,h)=>v-lo[h]),mx=Math.max(...th);let rs=0,rl=0;for(let h=0,s0=-1;h<=24;h++){if(h<24&&th[h]>=0.95*mx){if(s0<0)s0=h}else if(s0>=0){if(h-s0>rl){rs=s0;rl=h-s0}s0=-1}}
+const hm=Math.min(23,Math.floor(rs+rl/2));if(y(lo[hm])-y(up[hm])>16)mixLabels.push([x(rs+rl/2),y((lo[hm]+up[hm])/2)+4,MIXLABELS[i]]);lo=up})}
 for(let h=0;h<24;h++){if(load[h]>b1[h]+0.01)el('rect',{x:x(h),y:y(load[h]),width:x(h+1)-x(h),height:y(b1[h])-y(load[h]),fill:'url(#hatch)'},svg)}
 let d='';for(let h=0;h<24;h++)d+=(h?'L':'M')+x(h)+','+y(load[h])+'L'+x(h+1)+','+y(load[h]);
 el('path',{d,fill:'none',stroke:'var(--ink)','stroke-width':2.5,'stroke-linejoin':'round'},svg);
@@ -623,7 +626,8 @@ el('line',{x1:ml,x2:ml+pw,y1:y(0),y2:y(0),stroke:'var(--mute)'},svg);
 txt(svg,ml+pw+5,y(load[23])+4,'Load');
 txt(svg,x(1.5),y(BL/2)+4,'Baseload','lab','middle');txt(svg,x(1.5),y(BL+wind[1]/2)+4,'Wind','lab','middle');
 txt(svg,x(12.5),y(BL+wind[12]+solar[12]/2)+4,'Solar','lab','middle');
-if(q>0&&y(s1[19])-y(b1[19])>16)txt(svg,x(19.5),y((s1[19]+b1[19])/2)+4,cur().short,'lab','middle');
+for(const [lx,ly,s] of mixLabels)txt(svg,lx,ly,s,'lab','middle');
+if(q>0&&state.prod!==2&&y(s1[19])-y(b1[19])>16)txt(svg,x(19.5),y((s1[19]+b1[19])/2)+4,cur().short,'lab','middle');
 if(y(b1[2])-y(load[2])>16)txt(svg,x(2.5),y((b1[2]+load[2])/2)+4,'Open','lab','middle');
 if(b1[12]>load[12]+4)txt(svg,x(12.5),y(b1[12])-6,'Surplus at spot','lab','middle');
 const band=el('rect',{x:0,y:mt,width:0,height:ph,fill:'var(--ink)','fill-opacity':0.07,visibility:'hidden'},svg);
@@ -698,7 +702,9 @@ hit.addEventListener('pointerleave',()=>{tip.style.opacity=0});
 
 function renderText(){
 const s=cur().stats[state.q],s0=cur().stats[0];
-$('q').max=cur().qmax;$('q').value=state.q;$('q-out').textContent=fmtQ(state.q);$('cdf-q').textContent=fmtQ(state.q);$('q-label').textContent=cur().label;$('legend-cand').textContent=cur().name;$('cdf-name').textContent=cur().name.toLowerCase();
+$('q').max=cur().qmax;$('q').value=state.q;$('q-out').textContent=fmtQ(state.q);$('cdf-q').textContent=fmtQ(state.q);$('q-label').textContent=cur().label;$('legend-cand').textContent=cur().name;
+const mixMode=state.prod===2&&state.q>0;$('legend-cand-item').style.display=mixMode?'none':'';const lm=$('legend-mix');lm.style.display=mixMode?'contents':'none';lm.textContent='';
+if(mixMode)cur().qs.forEach((mw,i)=>{if(!mw)return;const it=document.createElement('span');it.style.color='var(--mix'+i+')';it.appendChild(document.createElement('i'));const lb=document.createElement('span');lb.style.color='var(--mute)';lb.textContent=Math.round(mw*state.q/100)+' MW '+MIXNAMES[i]+' (candidate)';it.appendChild(lb);lm.appendChild(it)});$('cdf-name').textContent=cur().name.toLowerCase();
 [0,1,2].forEach(i=>$('prod-'+i).setAttribute('aria-pressed',String(i===state.prod)));
 $('r-itp').textContent=f1(s.vaR);$('r-exp').textContent=f1(s.mean);$('r-cvar').textContent=f1(s.cvar);$('r-cov').textContent=Math.round(coverage(state.q)*100);
 $('r-itp0').textContent=f1(s0.vaR);$('r-exp0').textContent=f1(s0.mean);$('r-cvar0').textContent=f1(s0.cvar);$('r-cov0').textContent=Math.round(coverage(0)*100);
