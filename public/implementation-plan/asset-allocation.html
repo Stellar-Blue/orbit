@@ -187,10 +187,10 @@ footer{font-size:14px;color:var(--mute)}
 <section class="band" id="cost">
 <div class="wrap">
 <h2>The cost of a sales book on one price path</h2>
-<p>Every slot balances the book's MWh. PPA slices and candidate buys cover part of the load and spot takes the rest: bought when the book is short, sold when it is long. For use <em>u</em>, slot <em>t</em> in month <em>m</em> and path ω:</p>
-<div class="math">\[ \sum_s x_{s,u,m}\,v_{s,t}(\omega)+\sum_c q_{c,u,m}\,w_{c,t}+r_{u,t}(\omega)=\text{netload}_{u,t} \]</div>
+<p>Every slot balances the book's MWh. PPA slices and candidate buys cover part of the net position and spot takes the rest: bought when the book is short, sold when it is long. For use <em>u</em>, slot <em>t</em> in month <em>m</em> and path ω:</p>
+<div class="math">\[ \sum_s x_{s,u,m}\,v_{s,t}(\omega)+\sum_c q_{c,u,m}\,w_{c,t}+r_{u,t}(\omega)=\text{netpos}_{u,t} \]</div>
 <div class="nom wide"><p>Nomenclature</p><div class="rows">
-<div><b>\(u\)</b><span>Use: a sales book whose net load the run covers.</span></div>
+<div><b>\(u\)</b><span>Use: a sales book whose net position the run covers.</span></div>
 <div><b>\(s\)</b><span>Source: a buy PPA, held in its own source book.</span></div>
 <div><b>\(c\)</b><span>Candidate: a product the optimizer may propose buying.</span></div>
 <div><b>\(t,\ m\)</b><span>Delivery slot (15-minute or hourly, from the data) and the month it falls in.</span></div>
@@ -200,10 +200,10 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(q_{c,u,m}\in[0,\bar q_c]\)</b><span>MW of candidate <em>c</em> bought for use <em>u</em> in month <em>m</em>. Decision variable; \(\bar q_c\) is the user's maximum.</span></div>
 <div><b>\(w_{c,t}\)</b><span>Energy of one MW of candidate <em>c</em>'s shape in slot <em>t</em>, MWh per MW.</span></div>
 <div><b>\(r_{u,t}(\omega)\)</b><span>Spot residual of use <em>u</em>, MWh: bought at spot when positive, sold at spot when negative. It follows from <em>x</em> and <em>q</em>, so it needs no variable of its own.</span></div>
-<div><b>\(\text{netload}_{u,t}\)</b><span>The use's sells minus the buys already in its book, MWh, so nothing is covered twice.</span></div>
+<div><b>\(\text{netpos}_{u,t}\)</b><span>The use's sells minus the buys already in its book, MWh, so nothing is covered twice.</span></div>
 </div></div>
 <p>The book pays the strike on its slices, the candidate price on its buys and spot on the residual <em>r</em>, for physical and financial PPAs alike. Putting <em>r</em> from the balance into the spot cost gives one formula for the cost of use <em>u</em> over the window <em>H</em> on path ω:</p>
-<div class="math">\[ C_{u}(\omega)=\underbrace{\sum_{s,\;m\in H} x_{s,u,m}\big(K_s V_{s,m}(\omega)-A_{s,m}(\omega)\big)}_{\text{allocated PPA slices}}\;+\;\underbrace{\sum_{c,\;m\in H} q_{c,u,m}\big(P_c W_{c,m}-B_{c,m}(\omega)\big)}_{\text{candidate buys}}\;+\;\underbrace{L_{u}(\omega)}_{\text{load at spot}} \]</div>
+<div class="math">\[ C_{u}(\omega)=\underbrace{\sum_{s,\;m\in H} x_{s,u,m}\big(K_s V_{s,m}(\omega)-A_{s,m}(\omega)\big)}_{\text{allocated PPA slices}}\;+\;\underbrace{\sum_{c,\;m\in H} q_{c,u,m}\big(P_c W_{c,m}-B_{c,m}(\omega)\big)}_{\text{candidate buys}}\;+\;\underbrace{L_{u}(\omega)}_{\text{net position at spot}} \]</div>
 <div class="nom wide"><p>Nomenclature</p><div class="rows">
 <div><b>\(C_{u}(\omega)\)</b><span>Cost of use <em>u</em> over the window <em>H</em> on path ω, €.</span></div>
 <div><b>\(H\)</b><span>Optimization window, from the user's start to end. PPAs and sells that start earlier or end later are cut to it: \(m\in H\) and \(t\in H\) run over the months and slots inside it, and a month the window cuts counts only its slots inside.</span></div>
@@ -213,12 +213,12 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(P_c\)</b><span>Price of candidate <em>c</em>, €/MWh.</span></div>
 <div><b>\(W_{c,m}\)</b><span>Energy of one MW of the candidate's shape in month <em>m</em>, \(\sum_{t\in m} w_{c,t}\), MWh per MW.</span></div>
 <div><b>\(B_{c,m}(\omega)\)</b><span>Spot value of that energy on the candidate's curve, \(\sum_{t\in m} w_{c,t}\,p^{c}_t(\omega)\), € per MW.</span></div>
-<div><b>\(L_{u}(\omega)\)</b><span>Net load of the window bought at spot on the book's curve, \(\sum_{t\in H}\text{netload}_{u,t}\,p^{u}_t(\omega)\), €.</span></div>
+<div><b>\(L_{u}(\omega)\)</b><span>Net position of the window bought at spot on the book's curve, \(\sum_{t\in H}\text{netpos}_{u,t}\,p^{u}_t(\omega)\), €.</span></div>
 <div><b>\(p^{s}_t,\ p^{c}_t,\ p^{u}_t\)</b><span>Simulated spot price in slot <em>t</em> on path ω, on the price curve of the source, the candidate and the use, €/MWh.</span></div>
 <div><b>\(x,\ q\)</b><span>As in the book balance above.</span></div>
 </div></div>
 <h3>Proxy slices</h3>
-<p>A source can cover a book on another price curve, for example a PPA in one bidding zone hedging load in a neighbouring one. The balance then holds per curve: the source's volume is sold at spot on its own curve and the book's load is bought at spot on the book's curve. With \(A^{u}\) the same volume valued on the book's curve, the slice splits into a hedge and a basis:</p>
+<p>A source can cover a book on another price curve, for example a PPA in one bidding zone hedging load in a neighbouring one. The balance then holds per curve: the source's volume is sold at spot on its own curve and the book's net position is bought at spot on the book's curve. With \(A^{u}\) the same volume valued on the book's curve, the slice splits into a hedge and a basis:</p>
 <div class="math">\[ K_sV_{s,m}-A^{s}_{s,m}=\underbrace{K_sV_{s,m}-A^{u}_{s,m}}_{\text{hedge on the book's curve}}+\underbrace{\textstyle\sum_{t\in m} v_{s,t}\big(p^{u}_t-p^{s}_t\big)}_{\text{basis}} \]</div>
 <div class="nom wide"><p>Nomenclature</p><div class="rows">
 <div><b>\(A^{s}_{s,m}\)</b><span>The source's energy valued on its own curve: the \(A_{s,m}\) of the cost formula, €.</span></div>
@@ -247,11 +247,11 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(\text{Cost at risk}_\alpha\)</b><span>Lowest cost that at least α of the paths stay at or below (the α-quantile), €.</span></div>
 <div><b>\(\text{CVaR}_\alpha\)</b><span>Average cost over the worst (1 − α)·N paths, €. Never below the cost at risk.</span></div>
 </div></div>
-<p>At α = 95%, cost at risk is the cost a book exceeds on one path out of twenty. The transfer price divides it by the book's net load:</p>
-<div class="math">\[ \text{ITP}_{u}=\frac{\text{Cost at risk}_\alpha\big(C_{u}\big)}{\text{net load}_{u}} \]</div>
+<p>At α = 95%, cost at risk is the cost a book exceeds on one path out of twenty. The transfer price divides it by the book's net position:</p>
+<div class="math">\[ \text{ITP}_{u}=\frac{\text{Cost at risk}_\alpha\big(C_{u}\big)}{\text{net position}_{u}} \]</div>
 <div class="nom"><p>Nomenclature</p><div class="rows">
 <div><b>\(\text{ITP}_{u}\)</b><span>Internal transfer price of use <em>u</em> for the window, €/MWh.</span></div>
-<div><b>\(\text{net load}_{u}\)</b><span>The window's net load, \(\sum_{t\in H}\text{netload}_{u,t}\), MWh.</span></div>
+<div><b>\(\text{net position}_{u}\)</b><span>The window's net position, \(\sum_{t\in H}\text{netpos}_{u,t}\), MWh.</span></div>
 </div></div>
 <p>One ITP per book for the whole window, shown next to expected cost per MWh so the risk charge per MWh is visible. It is a quoting figure on the result page and in the export, and Atlas never writes it onto a deal.</p>
 </div>
@@ -277,7 +277,7 @@ footer{font-size:14px;color:var(--mute)}
 \[ +\ \textstyle\sum_{s,m} o_{s,m}\,\overline{c}_{s,m}\quad\text{left on spot} \]
 \[ \text{s.t.}\quad z_{u,\omega}\ge C_{u}(\omega)-\zeta_{u},\qquad z_{u,\omega}\ge 0 \]
 \[ \textstyle\sum_u x_{s,u,m}+o_{s,m}=1-\ell_{s,m}\quad\text{source balance} \]
-\[ \textstyle\sum_s x_{s,u,m}v_{s,t}(\omega)+\sum_c q_{c,u,m}w_{c,t}+r_{u,t}(\omega)=\text{netload}_{u,t} \]
+\[ \textstyle\sum_s x_{s,u,m}v_{s,t}(\omega)+\sum_c q_{c,u,m}w_{c,t}+r_{u,t}(\omega)=\text{netpos}_{u,t} \]
 \[ \text{book balance},\qquad o_{s,m}\ge 0,\qquad r_{u,t}(\omega)\ \text{free} \]</div>
 <div class="nom"><p>Nomenclature</p><div class="rows">
 <div><b>\(\overline{C}_{u}\)</b><span>Expected cost of use <em>u</em> over the window, \(\tfrac1N\sum_\omega C_{u}(\omega)\), €.</span></div>
@@ -453,12 +453,12 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(x,\ q,\ K,\ V,\ P,\ W\)</b><span>As in the cost formula above.</span></div>
 </div></div>
 <p>Putting the open MWh from the book balance in gives back the cost formula above, so the swap view and the delivery view are the same cost and the optimizer needs nothing extra. A proxy slice's internal swap settles on the source's own spot price, which adds the basis term from the proxy section.</p>
-<p>Per MWh of load this gives the two prices the sell side sees:</p>
-<div class="math">\[ \text{Expected price}_{u}=\frac{\overline{C}_{u}}{\text{net load}_{u}},\qquad \text{ITP}_{u}=\frac{\text{Cost at risk}_\alpha\big(C_{u}\big)}{\text{net load}_{u}} \]</div>
+<p>Per MWh of net position this gives the two prices the sell side sees:</p>
+<div class="math">\[ \text{Expected price}_{u}=\frac{\overline{C}_{u}}{\text{net position}_{u}},\qquad \text{ITP}_{u}=\frac{\text{Cost at risk}_\alpha\big(C_{u}\big)}{\text{net position}_{u}} \]</div>
 <div class="nom wide"><p>Nomenclature</p><div class="rows">
-<div><b>\(\text{Expected price}_{u}\)</b><span>Average cost per MWh of load over all paths, €/MWh.</span></div>
+<div><b>\(\text{Expected price}_{u}\)</b><span>Average cost per MWh of net position over all paths, €/MWh.</span></div>
 <div><b>\(\text{ITP}_{u}\)</b><span>Cost per MWh in the 95% case, €/MWh. The gap to the expected price is the charge for the open hours' risk.</span></div>
-<div><b>\(\overline{C}_{u},\ \text{net load}_{u}\)</b><span>Expected cost and the window's net load, as above.</span></div>
+<div><b>\(\overline{C}_{u},\ \text{net position}_{u}\)</b><span>Expected cost and the window's net position, as above.</span></div>
 </div></div>
 <div class="cols">
 <div>
