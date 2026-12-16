@@ -109,7 +109,7 @@ footer{font-size:14px;color:var(--mute)}
 <h1>Matching PPAs to sales books, and pricing what stays open</h1>
 <p class="lead">Atlas will split every bought PPA and GO contract into monthly slices, assign the slices to the sales books they cover, and price each book at the cost it carries in a bad year. In the example below, an evening block of <span id="lead-q">64</span> MW takes a retail book's transfer price from <span id="lead-itp0">100.8</span> to <span id="lead-itp1">86.9</span> €/MWh, while its expected cost rises by <span id="lead-dexp">0.7</span> €/MWh.</p>
 <nav class="scroll" aria-label="Sections">
-<a href="#problem">Problem</a><a href="#workflow">Workflow</a><a href="#cost">Cost per path</a><a href="#risk">Cost at risk</a><a href="#optimizer">Optimizer</a><a href="#later">Later years</a><a href="#go">GOs</a><a href="#transfers">Transfer deals</a><a href="#swaps">Swaps</a><a href="#teams">Teams</a><a href="#limits">Limits</a>
+<a href="#problem">Problem</a><a href="#workflow">Workflow</a><a href="#cost">Cost per path</a><a href="#risk">Cost at risk</a><a href="#optimizer">Optimizer</a><a href="#later">Whole window</a><a href="#go">GOs</a><a href="#transfers">Transfer deals</a><a href="#swaps">Swaps</a><a href="#teams">Teams</a><a href="#limits">Limits</a>
 </nav>
 </div>
 </header>
@@ -491,31 +491,29 @@ let raf=0;new ResizeObserver(()=>{cancelAnimationFrame(raf);raf=requestAnimation
 
 <section class="band alt" id="later">
 <div class="wrap">
-<h2>Later years reuse year one, re-centred on the forward</h2>
+<h2>The whole window is simulated, and the engine's mean is kept</h2>
 <div class="cols">
 <div>
-<p>The risk engine simulates at most 366 days. A five-year quote needs prices beyond that, so every later month borrows the year-one paths of the same calendar month. Each slot is then shifted so its mean over the paths equals the forward of that slot:</p>
-<div class="math">\[ p_{y}(t,\omega)=p_{1}\big(\pi(t),\omega\big)+\Delta_t,\qquad \Delta_t=F_t-\overline{p}_{1}\big(\pi(t)\big) \]</div>
+<p>The risk engine simulates every day from the as-of date to the end of the window, up to five years. One run holds at most 50 million simulated prices (paths × days × curves), so a five-year window on two curves runs at most 13,683 paths. A run over that budget stops before it starts and names the most paths it allows.</p>
+<p>The paths keep the engine's own mean. Energy bought or sold at spot is valued on the paths. Every contract and candidate pays its own price, which for a product priced off the curve is the forward plus its premium. The gap between the engine's mean and the forward is the forward premium:</p>
+<div class="math">\[ \phi_t=\overline{p}_t-F_t,\qquad \overline{p}_t=\frac{1}{N}\sum_{\omega}p_t(\omega) \]</div>
 <div class="nom"><p>Nomenclature</p><div class="rows">
-<div><b>\(p_{y}(t,\omega)\)</b><span>Price in slot <em>t</em> of later year <em>y</em> on path ω, €/MWh, per price curve.</span></div>
-<div><b>\(p_{1}\)</b><span>Simulated year-one price.</span></div>
-<div><b>\(\pi(t)\)</b><span>The year-one slot that <em>t</em> maps to (see Day mapping π).</span></div>
-<div><b>\(\Delta_t\)</b><span>Shift for slot <em>t</em>, €/MWh.</span></div>
+<div><b>\(p_t(\omega)\)</b><span>Price the engine simulates for slot <em>t</em> on path ω, €/MWh, per price curve. A slot already published has its published price on every path.</span></div>
+<div><b>\(\overline{p}_t\)</b><span>Mean of that price over the <em>N</em> paths, €/MWh.</span></div>
 <div><b>\(F_t\)</b><span>The forward price of slot <em>t</em>, €/MWh, hourly or quarter-hourly. An hourly value covers its four quarter slots; quarter values average into an hourly slot.</span></div>
-<div><b>\(\overline{p}_{1}\big(\pi(t)\big)\)</b><span>Mean simulated price of the year-one slot over all paths, €/MWh.</span></div>
+<div><b>\(\phi_t\)</b><span>Forward premium of slot <em>t</em>, €/MWh: what one MWh bought at the forward saves against spot in expectation.</span></div>
 </div></div>
-<p>Year one's not yet published slots are shifted the same way, with \(\pi(t)=t\). The expected price then follows the forward's hourly or quarter-hourly shape, and the spread around it comes from the engine.</p>
+<p>A product bought at the forward therefore lowers expected cost by its shape-weighted φ minus its premium, and lowers cost at risk by the spread it removes. The optimizer weighs both. Where φ is zero, a product only buys down risk.</p>
 </div>
 <div>
-<h3>Day mapping π</h3>
+<h3>What the result shows</h3>
 <ul>
-<li>A delivery day maps to a simulated day in the same calendar month with the same weekday and the nearest day of month, so weekends and peak hours line up.</li>
-<li>The last occurrence of a weekday maps to a last occurrence, so the last Sunday of March and October (23 and 25 hour days) map onto each other.</li>
-<li>If the slot counts still differ, the run stops and names the deal and date.</li>
-<li>A forward curve with no value for a delivery slot stops the run and names the curve and the slot.</li>
+<li>φ per month and curve, next to the forward and the engine's mean, so a trader sees when a purchase rests on the engine's view of the price level rather than on risk.</li>
+<li>Published day-ahead slots carry no premium: every path has the published price.</li>
+<li>A forward curve with no value for a candidate's delivery slot stops the run and names the curve and the slot.</li>
 </ul>
 <h3>What it costs us</h3>
-<p>Risk does not widen with the horizon, so the cost at risk of a window that reaches past year one is understated. The result page flags such a window.</p>
+<p>The engine's level is a model view, not a market price. In BUS-772 it ran about 70% above the forward; a gap that large makes the optimizer buy every product up to its limit, so check φ before accepting a proposal. Five years ahead, the engine's mean and its widening spread are extrapolated from the history window.</p>
 </div>
 </div>
 </div>
@@ -659,7 +657,7 @@ let raf=0;new ResizeObserver(()=>{cancelAnimationFrame(raf);raf=requestAnimation
 <div class="rows">
 <div><b>Origination and portfolio</b><span>See which buys cover which books, which hours and months stay open, and which candidate product closes the gap at what cost.</span></div>
 <div><b>Sales and pricing</b><span>Quote from an ITP per book for the contract's own start and end, with the risk charge per MWh shown beside expected cost.</span></div>
-<div><b>Risk</b><span>After acceptance, Portfolio Analysis on a sales book shows only its open risk, and for a window inside year one its cost at risk should match the allocation's figures within simulation noise.</span></div>
+<div><b>Risk</b><span>After acceptance, Portfolio Analysis on a sales book shows only its open risk, and its cost at risk should match the allocation's figures within simulation noise.</span></div>
 <div><b>Back office</b><span>Nothing changes in settlement or invoicing. Transfer legs never produce external order items.</span></div>
 <div><b>Management</b><span>Book PnL becomes a margin view: customer price against the transfer cost of the buys behind each book. Source books show what is still unallocated.</span></div>
 <div><b>GO and compliance</b><span>Certificate shortfalls per customer contract and month show up before the cancellation deadline, with the eligible sources.</span></div>
@@ -672,8 +670,8 @@ let raf=0;new ResizeObserver(()=>{cancelAnimationFrame(raf);raf=requestAnimation
 <h2>Known limits</h2>
 <div class="cols">
 <ul>
-<li>A window that reaches past year one reuses year one's spread, so its cost at risk is understated.</li>
-<li>Expected cost follows the user's forward curve; the spread comes from the engine's history.</li>
+<li>Beyond the first year, the engine's mean and spread are extrapolated from the history window.</li>
+<li>Expected cost follows the engine's mean price; contracts pay the forward, and the gap shows as the forward premium φ.</li>
 <li>The optimizer minimises CVaR because it is linear. The reported cost at risk and ITP use the 95% quantile, which is lower than CVaR.</li>
 <li>The basis of a proxy slice comes from how the two curves moved together in the history window. A change in how the zones couple since then is not in it.</li>
 </ul>
