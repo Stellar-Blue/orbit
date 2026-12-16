@@ -319,17 +319,17 @@ footer{font-size:14px;color:var(--mute)}
 <h2>Later years reuse year one, re-centred on the forward</h2>
 <div class="cols">
 <div>
-<p>The risk engine simulates at most 366 days. A five-year quote needs prices beyond that, so every later month borrows the year-one paths of the same calendar month and shifts them onto that month's forward:</p>
-<div class="math">\[ p_{y,m}(t,\omega)=p_{1,m}\big(\pi(t),\omega\big)+\Delta_m,\qquad \Delta_m=F_m-\overline{p}_{1,m} \]</div>
+<p>The risk engine simulates at most 366 days. A five-year quote needs prices beyond that, so every later month borrows the year-one paths of the same calendar month. Each slot is then shifted so its mean over the paths equals the forward of that slot:</p>
+<div class="math">\[ p_{y}(t,\omega)=p_{1}\big(\pi(t),\omega\big)+\Delta_t,\qquad \Delta_t=F_t-\overline{p}_{1}\big(\pi(t)\big) \]</div>
 <div class="nom"><p>Nomenclature</p><div class="rows">
-<div><b>\(p_{y,m}(t,\omega)\)</b><span>Price in slot <em>t</em> of month <em>m</em> in later year <em>y</em> on path ω, €/MWh, per price curve.</span></div>
-<div><b>\(p_{1,m}\)</b><span>Simulated year-one price in the same calendar month.</span></div>
+<div><b>\(p_{y}(t,\omega)\)</b><span>Price in slot <em>t</em> of later year <em>y</em> on path ω, €/MWh, per price curve.</span></div>
+<div><b>\(p_{1}\)</b><span>Simulated year-one price.</span></div>
 <div><b>\(\pi(t)\)</b><span>The year-one slot that <em>t</em> maps to (see Day mapping π).</span></div>
-<div><b>\(\Delta_m\)</b><span>Shift for month <em>m</em>, €/MWh.</span></div>
-<div><b>\(F_m\)</b><span>The forward curve's mean for the month, €/MWh.</span></div>
-<div><b>\(\overline{p}_{1,m}\)</b><span>Simulated mean over the month's slots that are not yet published, across all paths, €/MWh.</span></div>
+<div><b>\(\Delta_t\)</b><span>Shift for slot <em>t</em>, €/MWh.</span></div>
+<div><b>\(F_t\)</b><span>The forward price of slot <em>t</em>, €/MWh, hourly or quarter-hourly. An hourly value covers its four quarter slots; quarter values average into an hourly slot.</span></div>
+<div><b>\(\overline{p}_{1}\big(\pi(t)\big)\)</b><span>Mean simulated price of the year-one slot over all paths, €/MWh.</span></div>
 </div></div>
-<p>Year one is shifted the same way, so expected cost follows the forward and the spread comes from the engine.</p>
+<p>Year one's not yet published slots are shifted the same way, with \(\pi(t)=t\). The expected price then follows the forward's hourly or quarter-hourly shape, and the spread around it comes from the engine.</p>
 </div>
 <div>
 <h3>Day mapping π</h3>
@@ -337,7 +337,7 @@ footer{font-size:14px;color:var(--mute)}
 <li>A delivery day maps to a simulated day in the same calendar month with the same weekday and the nearest day of month, so weekends and peak hours line up.</li>
 <li>The last occurrence of a weekday maps to a last occurrence, so the last Sunday of March and October (23 and 25 hour days) map onto each other.</li>
 <li>If the slot counts still differ, the run stops and names the deal and date.</li>
-<li>A forward curve with no value in a delivery month stops the run and names the curve and month.</li>
+<li>A forward curve with no value for a delivery slot stops the run and names the curve and the slot.</li>
 </ul>
 <h3>What it costs us</h3>
 <p>Risk does not widen with the horizon, so cost at risk after year one is understated. The result page flags every year that uses mapped paths.</p>
