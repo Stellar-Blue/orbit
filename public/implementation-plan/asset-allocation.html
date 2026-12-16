@@ -130,14 +130,14 @@ footer{font-size:14px;color:var(--mute)}
 <label for="q">Evening block, 17:00 to 22:00: <strong><span id="q-out">91</span> MW</strong>
 <input type="range" id="q" min="0" max="160" step="1" value="91"></label>
 <div>
-<div class="small mute" id="lam-label">Risk weight λ (optimizer's pick)</div>
+<div class="small mute" id="lam-label">Risk aversion factor β (optimizer's pick)</div>
 <div class="seg" role="group" aria-labelledby="lam-label">
-<button type="button" id="lam-0" aria-pressed="false">λ 0</button><button type="button" id="lam-1" aria-pressed="false">λ 0.03</button><button type="button" id="lam-2" aria-pressed="true">λ 1</button>
+<button type="button" id="lam-0" aria-pressed="false">β 0</button><button type="button" id="lam-1" aria-pressed="false">β 0.03</button><button type="button" id="lam-2" aria-pressed="true">β 1</button>
 </div>
 </div>
 <button type="button" class="plain" id="reset">No block</button>
 </div>
-<p class="cap">Illustrative retail book, simulated. Load 2,024 MWh a day; solar PPA 673 MWh a day at 55 €/MWh; wind PPA 545 MWh a day at 70 €/MWh; a candidate evening block at <span id="pb">144.2</span> €/MWh, 5 €/MWh over its forward. Prices are 2,000 simulated paths of a yearly average day with level, evening and midday risk. Volumes are held fixed here; the real job also simulates volume. Pick a λ to jump to the optimizer's choice, or drag the slider.</p>
+<p class="cap">Illustrative retail book, simulated. Load 2,024 MWh a day; solar PPA 673 MWh a day at 55 €/MWh; wind PPA 545 MWh a day at 70 €/MWh; a candidate evening block at <span id="pb">144.2</span> €/MWh, 5 €/MWh over its forward. Prices are 2,000 simulated paths of a yearly average day with level, evening and midday risk. Volumes are held fixed here; the real job also simulates volume. Pick a β to jump to the optimizer's choice, or drag the slider.</p>
 <details><summary>Table of the average day</summary><div class="scroll"><table id="day-table"><thead><tr><th>Hour</th><th>Load MW</th><th>Wind MW</th><th>Solar MW</th><th>Block MW</th><th>Open MW</th><th>Forward €/MWh</th></tr></thead><tbody></tbody></table></div></details>
 </div>
 </section>
@@ -175,7 +175,7 @@ footer{font-size:14px;color:var(--mute)}
 <div class="wrap">
 <h2>Five steps from input to booked transfers</h2>
 <ol class="steps">
-<li><b>Set up</b>Sales books to cover, a deal query for the buys, candidate products the optimizer may buy, the window start and end, forward curves, α and λ.</li>
+<li><b>Set up</b>Sales books to cover, a deal query for the buys, candidate products the optimizer may buy, the window start and end, forward curves, α and β.</li>
 <li><b>Run</b>Job Manager runs Allocation Analysis next to Portfolio Analysis and Stress Scenarios.</li>
 <li><b>Read</b>Average day per book, monthly coverage, cost distribution before and after, ITP per book for the window, proposed slices and buys, GO matching.</li>
 <li><b>Accept</b>Atlas books every slice as a pair of internal transfer deals between the source book and the sales book.</li>
@@ -272,8 +272,8 @@ footer{font-size:14px;color:var(--mute)}
 <h2>The optimizer trades expected cost against tail risk</h2>
 <div class="cols">
 <div>
-<p>The optimizer chooses every slice and candidate buy at once, for all books over the window, to minimise expected cost plus λ times CVaR:</p>
-<div class="math">\[ \min_{x,\,q,\,o,\,\zeta,\,z}\ \sum_{u}\Big(\overline{C}_{u}+\lambda\big(\zeta_{u}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,\omega}\big)\Big) \]
+<p>The optimizer chooses every slice and candidate buy at once, for all books over the window, to minimise expected cost plus β times CVaR:</p>
+<div class="math">\[ \min_{x,\,q,\,o,\,\zeta,\,z}\ \sum_{u}\Big(\overline{C}_{u}+\beta\big(\zeta_{u}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,\omega}\big)\Big) \]
 \[ +\ \textstyle\sum_{s,m} o_{s,m}\,\overline{c}_{s,m}\quad\text{left on spot} \]
 \[ \text{s.t.}\quad z_{u,\omega}\ge C_{u}(\omega)-\zeta_{u},\qquad z_{u,\omega}\ge 0 \]
 \[ \textstyle\sum_u x_{s,u,m}+o_{s,m}=1-\ell_{s,m}\quad\text{source balance} \]
@@ -281,7 +281,7 @@ footer{font-size:14px;color:var(--mute)}
 \[ \text{book balance},\qquad o_{s,m}\ge 0,\qquad r_{u,t}(\omega)\ \text{free} \]</div>
 <div class="nom"><p>Nomenclature</p><div class="rows">
 <div><b>\(\overline{C}_{u}\)</b><span>Expected cost of use <em>u</em> over the window, \(\tfrac1N\sum_\omega C_{u}(\omega)\), €.</span></div>
-<div><b>\(\lambda\ge 0\)</b><span>Risk weight: euros of objective per euro of CVaR. 1 by default; 0 minimises expected cost only.</span></div>
+<div><b>\(\beta\ge 0\)</b><span>Risk aversion factor: euros of objective per euro of CVaR. 1 by default; 0 minimises expected cost only.</span></div>
 <div><b>\(\zeta_{u}\)</b><span>Auxiliary threshold, €. At the optimum it sits at the use's cost at risk.</span></div>
 <div><b>\(z_{u,\omega}\ge 0\)</b><span>Cost above ζ on path ω, €. Only tail paths have <em>z</em> above zero.</span></div>
 <div><b>\(o_{s,m}\ge 0\)</b><span>Share of source <em>s</em> in month <em>m</em> left on spot in its own book. Zero for executed deals.</span></div>
@@ -306,8 +306,8 @@ footer{font-size:14px;color:var(--mute)}
 <div class="tip" id="curve-tip"></div>
 </div>
 <p class="cap">Click or drag on the chart to set the block. Expected cost rises by the 5 €/MWh premium; cost at risk falls until the block covers the evening gap, then rises as the book turns over-hedged.</p>
-<h3>What λ does</h3>
-<p>λ is the price of tail risk. In the example λ 0 buys nothing (<span id="pk0">0</span> MW), λ 0.03 buys <span id="pk1">55</span> MW and λ 1 buys <span id="pk2">91</span> MW, a little more than the evening gap because the block also offsets price-level risk of the open night hours. A toy case shows the same behaviour: a candidate that saves 1 on average but adds 1 on the worst path is bought in full at λ 0 and not at all at λ 2.</p>
+<h3>What β does</h3>
+<p>β is the price of tail risk. In the example β 0 buys nothing (<span id="pk0">0</span> MW), β 0.03 buys <span id="pk1">55</span> MW and β 1 buys <span id="pk2">91</span> MW, a little more than the evening gap because the block also offsets price-level risk of the open night hours. A toy case shows the same behaviour: a candidate that saves 1 on average but adds 1 on the worst path is bought in full at β 0 and not at all at β 2.</p>
 <h3>Size</h3>
 <p>30 sources, 5 books, a five-year window and 1,000 paths give about 9,000 share variables, 5,000 CVaR rows and 9 million non-zeros. If that runs too slowly the job can use fewer paths, for example 500, and reports the effect on the metrics.</p>
 </div>
@@ -659,7 +659,7 @@ el('line',{x1:x(state.q),x2:x(state.q),y1:mt,y2:mt+ph,stroke:'var(--ink)','strok
 const pq=picks[state.lam];
 el('circle',{cx:x(pq),cy:y(stats[pq].vaR),r:6,fill:'var(--acc)',stroke:'var(--panel)','stroke-width':2},svg);
 el('line',{x1:x(pq),x2:x(pq),y1:mt+18,y2:y(stats[pq].vaR)-6,stroke:'var(--acc)','stroke-dasharray':'2 3'},svg);
-txt(svg,x(pq),mt+12,'pick at λ '+LAMS[state.lam]+': '+pq+' MW','lab',pq<QMAX*0.2?'start':(pq>QMAX*0.8?'end':'middle'));
+txt(svg,x(pq),mt+12,'pick at β '+LAMS[state.lam]+': '+pq+' MW','lab',pq<QMAX*0.2?'start':(pq>QMAX*0.8?'end':'middle'));
 txt(svg,x(QMAX)-2,y(stats[QMAX].vaR)-8,'Cost at risk','lab','end');
 txt(svg,x(QMAX)-2,y(stats[QMAX].mean)+16,'Expected','lab','end');
 const hit=el('rect',{x:ml,y:mt,width:pw,height:ph,fill:'transparent',style:'cursor:pointer'},svg);
