@@ -44,6 +44,7 @@ nav.scroll a:hover,nav.scroll a:focus-visible{color:var(--ink)}
 svg.chart{display:block;width:100%;touch-action:pan-y}
 #day{height:clamp(260px,38vw,400px)}
 #cdf,#curve{height:300px}
+#yheat{height:clamp(280px,34vw,380px)}
 .controls{display:flex;flex-wrap:wrap;gap:14px 28px;align-items:center;margin-top:16px}
 .controls label{font-size:15px;display:flex;flex-direction:column;gap:2px;flex:1 1 280px}
 input[type=range]{width:100%;height:44px;accent-color:var(--acc);margin:0}
@@ -147,6 +148,171 @@ footer{font-size:14px;color:var(--mute)}
 <details><summary>Table of the average day</summary><div class="scroll"><table id="day-table"><thead><tr><th>Hour</th><th>Load MW</th><th>Baseload MW</th><th>Wind MW</th><th>Solar MW</th><th>Candidate MW</th><th>Open MW</th><th>Forward €/MWh</th></tr></thead><tbody></tbody></table></div></details>
 </div>
 </section>
+
+<section class="band" id="year" aria-label="A year of tenor products">
+<div class="wrap">
+<h2>Over a year: which products to buy, and for which period</h2>
+<p>The same book over twelve months, as energy per month. Load is highest in winter and summer, solar in summer and wind in winter, and the forward follows the season. The best mix chooses calendar-year, quarterly and monthly products of base, peak and evening block in 1 MW lots, with one size for each product's whole tenor, and lists them as trades to place.</p>
+<div class="readout" aria-live="polite">
+<div class="key"><span>Transfer price (cost at risk, 95%)</span><b><span id="y-itp">0.0</span></b><em>€/MWh · bought contracts only <span id="y-itp0">0.0</span></em></div>
+<div><span>Expected cost</span><b><span id="y-exp">0.0</span></b><em>€/MWh · bought contracts only <span id="y-exp0">0.0</span></em></div>
+<div><span>CVaR 95%</span><b><span id="y-cvar">0.0</span></b><em>€/MWh · bought contracts only <span id="y-cvar0">0.0</span></em></div>
+<div><span>Load covered by contracts</span><b><span id="y-cov">0</span>%</b><em>of MWh · bought contracts only <span id="y-cov0">0</span>%</em></div>
+</div>
+<div class="panel" id="yheat-panel">
+<div class="legend" aria-hidden="true"><span style="color:var(--base)"><i style="height:10px"></i><span style="color:var(--mute)">Baseload future (bought)</span></span><span style="color:var(--wind)"><i style="height:10px"></i><span style="color:var(--mute)">Wind PPA</span></span><span style="color:var(--solar)"><i style="height:10px"></i><span style="color:var(--mute)">Solar PPA</span></span><span style="color:var(--mix0)"><i style="height:10px"></i><span style="color:var(--mute)">Base</span></span><span style="color:var(--mix1)"><i style="height:10px"></i><span style="color:var(--mute)">Peak</span></span><span style="color:var(--mix3)"><i style="height:10px"></i><span style="color:var(--mute)">Evening block (best mix)</span></span><span style="color:var(--acc)"><i style="height:10px;background:repeating-linear-gradient(45deg,var(--acc) 0 2px,var(--accsoft) 2px 5px)"></i><span style="color:var(--mute)">Short, bought at spot</span></span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">Load</span></span></div>
+<svg id="yheat" class="chart" role="img" aria-label="Energy per month of the bought contracts and, when selected, the best mix of products, stacked against the load marker. Hatched energy is short and bought at spot; contracts above the load marker are surplus sold at spot."></svg>
+<div class="tip" id="yheat-tip"></div>
+<p class="cap">Each bar stacks the month's contract energy, then the energy still bought at spot. Where a bar rises above the load line, the gap is contract energy sold back at spot in hours with surplus.</p>
+</div>
+<div class="controls">
+<div>
+<div class="small mute" id="yv-label">Open position</div>
+<div class="seg" role="group" aria-labelledby="yv-label">
+<button type="button" id="yv-0" aria-pressed="false">Bought contracts only</button><button type="button" id="yv-1" aria-pressed="true">With best mix</button>
+</div>
+</div>
+<div>
+<div class="small mute" id="yl-label">Risk aversion factor β</div>
+<div class="seg" role="group" aria-labelledby="yl-label">
+<button type="button" id="yl-0" aria-pressed="false">β 0</button><button type="button" id="yl-1" aria-pressed="false">β 0.03</button><button type="button" id="yl-2" aria-pressed="true">β 1</button>
+</div>
+</div>
+</div>
+<h3>Recommended products at <span id="ymix-beta">β 1</span></h3>
+<div class="scroll"><table id="ymix"><thead><tr><th>Product</th><th>Shape</th><th>MW</th><th>Price €/MWh</th><th>Volume GWh</th></tr></thead><tbody></tbody></table></div>
+<p class="cap" id="ymix-prices">Illustrative retail book, simulated. The bought contracts are the same as in the day example, scaled by season: the 20 MW baseload future at 92 €/MWh, solar at 55 €/MWh and wind at 70 €/MWh. Each product is priced at its shape-weighted forward over its tenor plus a premium: base +1, peak +3 and evening block +5 €/MWh, and 0.5 €/MWh more for a quarter and 1 €/MWh more for a month than for the calendar year. Prices are 1,500 simulated paths with a yearly level, a level per quarter and per month, and the evening and midday risk of the day example. A calendar product and its four quarters, or a quarter and its three months, can make the same shape, so the longer and cheaper product takes the part its shorter ones share.</p>
+</div>
+</section>
+<script>
+{
+const $=id=>document.getElementById(id);
+const NS='http://www.w3.org/2000/svg';
+const MONTHS=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+const DAYS=[31,28,31,30,31,30,31,31,30,31,30,31];
+const load=[62,58,56,55,56,60,70,82,90,92,93,94,93,92,91,92,96,104,112,114,110,98,84,70];
+const solar=[0,0,0,0,0,0,3,12,28,45,58,66,68,65,56,42,26,10,2,0,0,0,0,0].map(v=>v*1.4);
+const wind=[26,26,27,27,26,25,23,21,19,18,18,18,18,18,19,20,21,22,24,25,26,26,26,26];
+const fwd=[88,84,82,81,83,90,105,118,105,85,70,62,58,57,62,75,98,128,152,158,140,118,102,92];
+/* seasonal factors per month */
+const LF=[1.08,1.04,0.97,0.92,0.93,1.02,1.15,1.14,0.99,0.93,0.98,1.06];
+const SF=[0.45,0.6,0.85,1.05,1.2,1.3,1.32,1.25,1.05,0.8,0.55,0.42];
+const WF=[1.3,1.25,1.15,1.0,0.85,0.8,0.95,0.9,0.8,0.95,1.1,1.25];
+const FF=[1.12,1.05,0.92,0.82,0.85,0.98,1.12,1.1,1.0,0.95,1.02,1.1];
+const BL=20,KB=92,KS=55,KW=70,ALPHA=0.95,N=1500,LAMS=[0,0.03,1];
+const SMAX=Math.max(...solar);
+const L=MONTHS.map((_,m)=>load.map(v=>v*LF[m]));
+const S=MONTHS.map((_,m)=>solar.map(v=>v*SF[m]));
+const W=MONTHS.map((_,m)=>wind.map(v=>v*WF[m]));
+const F=MONTHS.map((_,m)=>fwd.map((v,h)=>v*FF[m]*(1-0.3*(SF[m]-0.85)*solar[h]/SMAX)));
+const BOUGHT=MONTHS.map((_,m)=>load.map((_,h)=>BL+S[m][h]+W[m][h]));
+const MIXSHADE=[0,1,3];
+const SHAPES=[{name:'Base',on:()=>1,premium:1},{name:'Peak',on:h=>h>=8&&h<=19?1:0,premium:3},{name:'Evening block',on:h=>h>=17&&h<=21?1:0,premium:5}];
+/* tenor 0 is the calendar year, 1 to 4 the quarters, 5 to 16 the months */
+const TENORS=[{name:'Cal-27',months:[0,1,2,3,4,5,6,7,8,9,10,11],extra:0},...[0,1,2,3].map(q=>({name:'Q'+(q+1)+'-27',months:[3*q,3*q+1,3*q+2],extra:0.5})),...MONTHS.map((mo,m)=>({name:mo+'-27',months:[m],extra:1}))];
+const NT=TENORS.length;
+const VARS=[];
+SHAPES.forEach((sh,s)=>TENORS.forEach((tn,t)=>{let e=0,v=0;for(const m of tn.months)for(let h=0;h<24;h++){e+=DAYS[m]*sh.on(h);v+=DAYS[m]*sh.on(h)*F[m][h]}VARS.push({s,t,price:v/e+sh.premium+tn.extra,b:new Float64Array(N),cb:0})}));
+const VARS_BY_M=MONTHS.map((_,m)=>VARS.map((V,j)=>j).filter(j=>TENORS[VARS[j].t].months.includes(m)));
+let LOADTOT=0;for(let m=0;m<12;m++)for(let h=0;h<24;h++)LOADTOT+=DAYS[m]*L[m][h];
+const sE=fwd.map((_,h)=>h>=17&&h<=21?0.4:(h>=7&&h<=8?0.12:0.05));
+const sM=fwd.map((_,h)=>h>=10&&h<=15?0.25:0);
+const sL=0.08,sQ=0.06,sMo=0.04;
+let seed=54321;
+const rnd=()=>{seed|=0;seed=seed+0x6D2B79F5|0;let t=Math.imul(seed^seed>>>15,1|seed);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296};
+const gauss=()=>Math.sqrt(-2*Math.log(rnd()||1e-12))*Math.cos(2*Math.PI*rnd());
+const a=new Float64Array(N);
+for(let w=0;w<N;w++){
+const z=gauss(),y=gauss(),mid=gauss(),zq=[gauss(),gauss(),gauss(),gauss()];
+let ca=0;for(const V of VARS)V.cb=0;
+for(let m=0;m<12;m++){
+const zm=gauss(),q=Math.floor(m/3);
+const lvl=Math.exp(sL*z-sL*sL/2+sQ*zq[q]-sQ*sQ/2+sMo*zm-sMo*sMo/2);
+for(let h=0;h<24;h++){
+const p=F[m][h]*lvl*Math.exp(sE[h]*y-sE[h]**2/2)*Math.exp(sM[h]*mid-sM[h]**2/2);
+ca+=DAYS[m]*(L[m][h]*p+BL*(KB-p)+S[m][h]*(KS-p)+W[m][h]*(KW-p));
+for(const j of VARS_BY_M[m]){const V=VARS[j];V.cb+=DAYS[m]*SHAPES[V.s].on(h)*(V.price-p)}
+}}
+a[w]=ca/LOADTOT;for(const V of VARS)V.b[w]=V.cb/LOADTOT;
+}
+const varIdx=Math.ceil(ALPHA*N)-1;
+const costsOf=qs=>{const c=new Float64Array(N);for(let w=0;w<N;w++){let v=a[w];for(let j=0;j<VARS.length;j++)if(qs[j])v+=qs[j]*VARS[j].b[w];c[w]=v}return c};
+const summarize=costs=>{const c=Float64Array.from(costs).sort();let mean=0;for(const v of c)mean+=v;mean/=N;const vaR=c[varIdx];let tail=0;for(const v of c)tail+=Math.max(v-vaR,0);return{mean,vaR,cvar:vaR+tail/N/(1-ALPHA)}};
+const statsOf=qs=>summarize(costsOf(qs));
+/* moves: one product up or down; two shapes of one tenor traded against each other; a calendar product against its four quarters, and a quarter against its three months */
+const NV=VARS.length,moves=[];
+const unit=j=>{const d=new Array(NV).fill(0);d[j]=1;return d};
+for(let j=0;j<NV;j++){const d=unit(j);moves.push(d,d.map(v=>-v))}
+for(let t=0;t<NT;t++)for(let s1=0;s1<SHAPES.length;s1++)for(let s2=0;s2<SHAPES.length;s2++)if(s1!==s2){const d=new Array(NV).fill(0);d[s1*NT+t]=1;d[s2*NT+t]=-1;moves.push(d)}
+const CHILDREN=[[0,[1,2,3,4]],...[0,1,2,3].map(q=>[1+q,[5+3*q,6+3*q,7+3*q]])];
+for(let s=0;s<SHAPES.length;s++)for(const [parent,kids] of CHILDREN){const d=new Array(NV).fill(0);d[s*NT+parent]=1;for(const k of kids)d[s*NT+k]=-1;moves.push(d,d.map(v=>-v))}
+/* each move's change in cost per path per MW, so a trial costs one pass over the paths */
+const MOVE_COST=moves.map(d=>{const D=new Float64Array(N);d.forEach((k,j)=>{if(k)for(let w=0;w<N;w++)D[w]+=k*VARS[j].b[w]});return D});
+const bestMix=(lam,start)=>{const score=st=>st.mean+lam*st.cvar;let qs=start?start.slice():new Array(NV).fill(0),c=costsOf(qs),best=score(summarize(c));const trial=new Float64Array(N);
+for(const step of [16,8,4,2,1]){let moved=true;while(moved){moved=false;moves.forEach((d,i)=>{const t=qs.map((q,j)=>q+step*d[j]);if(t.some(q=>q<0||q>200))return;const D=MOVE_COST[i];for(let w=0;w<N;w++)trial[w]=c[w]+step*D[w];const v=score(summarize(trial));if(v<best-1e-9){best=v;qs=t;c=Float64Array.from(trial);moved=true}})}}return qs};
+const mixMw=(qs,m,h)=>{let v=0;for(const j of VARS_BY_M[m])v+=qs[j]*SHAPES[VARS[j].s].on(h);return v};
+const coverage=qs=>{let c=0;for(let m=0;m<12;m++)for(let h=0;h<24;h++)c+=DAYS[m]*Math.min(L[m][h],BOUGHT[m][h]+(qs?mixMw(qs,m,h):0));return c/LOADTOT};
+const f1=v=>v.toFixed(1);
+const none=new Array(NV).fill(0);
+const base={st:statsOf(none),cov:coverage(null)};
+const state={lam:2,view:1,picks:[]};
+function openMw(m,h){const qs=state.view&&state.picks[state.lam]||none;return L[m][h]-BOUGHT[m][h]-mixMw(qs,m,h)}
+function drawHeat(){
+const svg=$('yheat');while(svg.firstChild)svg.removeChild(svg.firstChild);
+const Wd=svg.clientWidth,Ht=svg.clientHeight;if(!Wd)return;
+const ml=44,mr=8,mt=24,mb=24,pw=Wd-ml-mr,ph=Ht-mt-mb,band=pw/12,bw=Math.min(46,band*0.64);
+const mk=(tag,at,par)=>{const e=document.createElementNS(NS,tag);for(const k in at)e.setAttribute(k,at[k]);(par||svg).appendChild(e);return e};
+const defs=mk('defs',{}),pat=mk('pattern',{id:'yhatch',width:6,height:6,patternUnits:'userSpaceOnUse',patternTransform:'rotate(45)'},defs);
+mk('rect',{width:6,height:6,fill:'var(--accsoft)'},pat);mk('line',{x1:0,y1:0,x2:0,y2:6,stroke:'var(--acc)','stroke-width':2},pat);
+const qs=state.view&&state.picks[state.lam]||none;
+const rows=MONTHS.map((_,m)=>{const d=DAYS[m]/1000;let ld=0,bl=0,wi=0,so=0,sh=0,su=0;const mixE=SHAPES.map(()=>0);
+for(let h=0;h<24;h++){ld+=L[m][h];bl+=BL;wi+=W[m][h];so+=S[m][h];for(const j of VARS_BY_M[m])mixE[VARS[j].s]+=qs[j]*SHAPES[VARS[j].s].on(h);const v=L[m][h]-BOUGHT[m][h]-mixMw(qs,m,h);if(v>0)sh+=v;else su-=v}
+return{ld:ld*d,parts:[['Baseload future',bl*d,'var(--base)'],['Wind PPA',wi*d,'var(--wind)'],['Solar PPA',so*d,'var(--solar)'],...SHAPES.map((s,i)=>[s.name+' (best mix)',mixE[i]*d,'var(--mix'+MIXSHADE[i]+')']),['Short, bought at spot',sh*d,'url(#yhatch)']],su:su*d}});
+let top=0;for(const r of rows)top=Math.max(top,r.parts.reduce((x,p)=>x+p[1],0));
+const step=top>80?20:10,ymax=Math.ceil((top+4)/step)*step,y=v=>mt+(1-v/ymax)*ph,x=m=>ml+m*band+band/2;
+for(let v=0;v<=ymax;v+=step){mk('line',{x1:ml,x2:ml+pw,y1:y(v),y2:y(v),stroke:'var(--grid)'});const t=mk('text',{x:ml-6,y:y(v)+4,class:'ax','text-anchor':'end'});t.textContent=String(v)}
+const u=mk('text',{x:ml-6,y:12,class:'ax','text-anchor':'end'});u.textContent='GWh';
+rows.forEach((r,m)=>{let acc=0;for(const [,e,fill] of r.parts){if(e<=0)continue;mk('rect',{x:x(m)-bw/2,y:y(acc+e),width:bw,height:Math.max(0,y(acc)-y(acc+e)),fill,stroke:'var(--panel)','stroke-width':1});acc+=e}
+mk('line',{x1:x(m)-bw/2-5,x2:x(m)+bw/2+5,y1:y(r.ld),y2:y(r.ld),stroke:'var(--ink)','stroke-width':2.5});
+const t=mk('text',{x:x(m),y:Ht-6,class:'ax','text-anchor':'middle'});t.textContent=MONTHS[m]});
+const hi=mk('rect',{x:0,y:mt,width:band,height:ph,fill:'var(--ink)','fill-opacity':0.07,visibility:'hidden'});
+svg.insertBefore(hi,svg.childNodes[1]);
+const hit=mk('rect',{x:ml,y:mt,width:pw,height:ph,fill:'transparent'});
+const tip=$('yheat-tip'),panel=$('yheat-panel');
+hit.addEventListener('pointermove',e=>{const r0=svg.getBoundingClientRect();const m=Math.max(0,Math.min(11,Math.floor((e.clientX-r0.left-ml)/band)));const r=rows[m];
+hi.setAttribute('x',ml+m*band);hi.setAttribute('visibility','visible');
+tip.style.whiteSpace='pre';tip.textContent=[`${MONTHS[m]}: load ${f1(r.ld)} GWh`,...r.parts.filter(p=>p[1]>0.05).map(p=>`${p[0]} ${f1(p[1])} GWh`),`Surplus sold at spot ${f1(r.su)} GWh`].join('\n');
+tip.style.opacity=1;const pw2=panel.clientWidth,tw=tip.offsetWidth,px=e.clientX-panel.getBoundingClientRect().left;let left=px+14;if(left+tw>pw2-6)left=px-tw-14;if(left<4)left=4;tip.style.left=left+'px';tip.style.top=(e.clientY-panel.getBoundingClientRect().top+12)+'px'});
+hit.addEventListener('pointerleave',()=>{tip.style.opacity=0;hi.setAttribute('visibility','hidden')});
+}
+function render(){
+[0,1,2].forEach(i=>$('yl-'+i).setAttribute('aria-pressed',String(i===state.lam)));
+[0,1].forEach(i=>$('yv-'+i).setAttribute('aria-pressed',String(i===state.view)));
+$('y-itp0').textContent=f1(base.st.vaR);$('y-exp0').textContent=f1(base.st.mean);$('y-cvar0').textContent=f1(base.st.cvar);$('y-cov0').textContent=Math.round(base.cov*100);
+if(!state.picks[state.lam]){$('ymix-beta').textContent='β '+LAMS[state.lam]+' (optimizing)';for(const id of ['y-itp','y-exp','y-cvar','y-cov'])$(id).textContent='…';$('ymix').tBodies[0].textContent='';drawHeat();return}
+const qs=state.picks[state.lam],st=statsOf(qs);
+$('y-itp').textContent=f1(st.vaR);$('y-exp').textContent=f1(st.mean);$('y-cvar').textContent=f1(st.cvar);$('y-cov').textContent=Math.round(coverage(qs)*100);
+$('y-itp0').textContent=f1(base.st.vaR);$('y-exp0').textContent=f1(base.st.mean);$('y-cvar0').textContent=f1(base.st.cvar);$('y-cov0').textContent=Math.round(base.cov*100);
+$('ymix-beta').textContent='β '+LAMS[state.lam];
+const tb=$('ymix').tBodies[0];tb.textContent='';let picked=0;
+TENORS.forEach((tn,t)=>SHAPES.forEach((sh,s)=>{const j=s*NT+t,mw=qs[j];if(!mw)return;picked++;let hours=0;for(const m of tn.months)for(let h=0;h<24;h++)hours+=DAYS[m]*sh.on(h);
+const tr=tb.insertRow();for(const text of [tn.name,sh.name,String(mw),f1(VARS[j].price),f1(mw*hours/1000)])tr.insertCell().textContent=text}));
+if(!picked){const td=tb.insertRow().insertCell();td.colSpan=5;td.className='mute';td.textContent='Buy nothing: at this β the bought contracts already give the lowest score.'}
+[0,1,2].forEach(i=>$('yl-'+i).setAttribute('aria-pressed',String(i===state.lam)));
+[0,1].forEach(i=>$('yv-'+i).setAttribute('aria-pressed',String(i===state.view)));
+drawHeat();
+}
+/* the descent can stop short of the optimum, so it also starts from a few fixed random points and keeps the best */
+const bestOf=lam=>{let sd=7;const r=()=>{sd=(sd*16807)%2147483647;return sd/2147483647};const sc=q=>{const st=statsOf(q);return st.mean+lam*st.cvar};let bq=bestMix(lam),b=sc(bq);for(let k=0;k<4;k++){const st=Array.from({length:NV},()=>Math.floor(r()*30));const q=bestMix(lam,st),v=sc(q);if(v<b-1e-9){b=v;bq=q}}return bq};
+/* the optimizer takes a few seconds, so it runs once the section is near, one β at a time, the selected β first */
+const solveNext=()=>{const order=[state.lam,0,1,2].filter((l,i,arr)=>arr.indexOf(l)===i&&!state.picks[l]);if(!order.length)return;state.picks[order[0]]=bestOf(LAMS[order[0]]);render();setTimeout(solveNext,0)};
+new IntersectionObserver((es,ob)=>{if(es.some(e=>e.isIntersecting)){ob.disconnect();setTimeout(solveNext,0)}},{rootMargin:'600px'}).observe($('year'));
+[0,1,2].forEach(i=>$('yl-'+i).addEventListener('click',()=>{state.lam=i;render()}));
+[0,1].forEach(i=>$('yv-'+i).addEventListener('click',()=>{state.view=i;render()}));
+render();
+let raf=0;new ResizeObserver(()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(drawHeat)}).observe($('yheat'));
+}
+</script>
 
 <section class="band" id="problem">
 <div class="wrap">
