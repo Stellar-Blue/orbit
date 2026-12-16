@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css" integrity="sha384-n8MVd4RsNIU0tAv4ct0nTaAbDJwPJzDEaqSD1odI+WdtXRGWt2kTvGFasHpSy3SV" crossorigin="anonymous">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#ffffff,#1c1d20);--ink:light-dark(#111214,#ececee);--mute:light-dark(#53565c,#a4a7ae);--rule:light-dark(#c4c6ca,#35373c);--grid:light-dark(#eceef0,#2a2c30);--acc:light-dark(#ff4f00,#ff6a2a);--accsoft:light-dark(#ffe2d4,#3b2216);--wind:light-dark(#257de0,#338ced);--solar:light-dark(#f2a600,#d28e05);--blk:light-dark(#6a4ce2,#9887ef)}
+:root{color-scheme:light dark;--bg:light-dark(#e9eaec,#141517);--panel:light-dark(#ffffff,#1c1d20);--ink:light-dark(#111214,#ececee);--mute:light-dark(#53565c,#a4a7ae);--rule:light-dark(#c4c6ca,#35373c);--grid:light-dark(#eceef0,#2a2c30);--acc:light-dark(#ff4f00,#ff6a2a);--accsoft:light-dark(#ffe2d4,#3b2216);--wind:light-dark(#257de0,#338ced);--solar:light-dark(#f2a600,#d28e05);--blk:light-dark(#6a4ce2,#9887ef);--base:light-dark(#5d6b7a,#8d9bab)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html{scroll-padding-top:72px}
@@ -106,7 +106,7 @@ footer{font-size:14px;color:var(--mute)}
 <header class="band">
 <div class="wrap">
 <h1>Matching PPAs to sales books, and pricing what stays open</h1>
-<p class="lead">Atlas will split every bought PPA and GO contract into monthly slices, assign the slices to the sales books they cover, and price each book at the cost it carries in a bad year. In the example below, an evening block of <span id="lead-q">91</span> MW takes a retail book's transfer price from <span id="lead-itp0">108.9</span> to <span id="lead-itp1">88.6</span> €/MWh, while its expected cost rises by <span id="lead-dexp">1.0</span> €/MWh.</p>
+<p class="lead">Atlas will split every bought PPA and GO contract into monthly slices, assign the slices to the sales books they cover, and price each book at the cost it carries in a bad year. In the example below, an evening block of <span id="lead-q">64</span> MW takes a retail book's transfer price from <span id="lead-itp0">100.8</span> to <span id="lead-itp1">86.9</span> €/MWh, while its expected cost rises by <span id="lead-dexp">0.7</span> €/MWh.</p>
 <nav class="scroll" aria-label="Sections">
 <a href="#problem">Problem</a><a href="#workflow">Workflow</a><a href="#cost">Cost per path</a><a href="#risk">Cost at risk</a><a href="#optimizer">Optimizer</a><a href="#later">Later years</a><a href="#go">GOs</a><a href="#transfers">Transfer deals</a><a href="#swaps">Swaps</a><a href="#teams">Teams</a><a href="#limits">Limits</a>
 </nav>
@@ -116,23 +116,23 @@ footer{font-size:14px;color:var(--mute)}
 <section class="band alt" id="example" aria-label="Worked example">
 <div class="wrap">
 <div class="readout" aria-live="polite">
-<div class="key"><span>Transfer price (cost at risk, 95%)</span><b><span id="r-itp">88.6</span></b><em>€/MWh · without candidate <span id="r-itp0">108.9</span></em></div>
-<div><span>Expected cost</span><b><span id="r-exp">86.2</span></b><em>€/MWh · without candidate <span id="r-exp0">85.1</span></em></div>
-<div><span>CVaR 95%</span><b><span id="r-cvar">89.3</span></b><em>€/MWh · without candidate <span id="r-cvar0">120.7</span></em></div>
-<div><span>Load covered by contracts</span><b><span id="r-cov">77</span>%</b><em>of MWh · without candidate <span id="r-cov0">57</span>%</em></div>
+<div class="key"><span>Transfer price (cost at risk, 95%)</span><b><span id="r-itp">86.9</span></b><em>€/MWh · without candidate <span id="r-itp0">100.8</span></em></div>
+<div><span>Expected cost</span><b><span id="r-exp">84.9</span></b><em>€/MWh · without candidate <span id="r-exp0">84.2</span></em></div>
+<div><span>CVaR 95%</span><b><span id="r-cvar">87.4</span></b><em>€/MWh · without candidate <span id="r-cvar0">109.5</span></em></div>
+<div><span>Load covered by contracts</span><b><span id="r-cov">89</span>%</b><em>of MWh · without candidate <span id="r-cov0">75</span>%</em></div>
 </div>
 <div class="panel" id="day-panel">
-<div class="legend" aria-hidden="true"><span style="color:var(--wind)"><i></i><span style="color:var(--mute)">Wind PPA</span></span><span style="color:var(--solar)"><i></i><span style="color:var(--mute)">Solar PPA</span></span><span style="color:var(--blk)"><i></i><span style="color:var(--mute)"><span id="legend-cand">Evening block</span> (candidate)</span></span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">Load</span></span><span style="color:var(--acc)"><i></i><span style="color:var(--mute)">Open, bought at spot</span></span></div>
-<svg id="day" class="chart" role="img" aria-label="Average day of a retail book: wind and solar PPAs and a candidate product stacked by hour against the load line. Hours where load exceeds contracts are hatched as open."></svg>
+<div class="legend" aria-hidden="true"><span style="color:var(--base)"><i></i><span style="color:var(--mute)">Baseload future (bought)</span></span><span style="color:var(--wind)"><i></i><span style="color:var(--mute)">Wind PPA</span></span><span style="color:var(--solar)"><i></i><span style="color:var(--mute)">Solar PPA</span></span><span style="color:var(--blk)"><i></i><span style="color:var(--mute)"><span id="legend-cand">Evening block</span> (candidate)</span></span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">Load</span></span><span style="color:var(--acc)"><i></i><span style="color:var(--mute)">Open, bought at spot</span></span></div>
+<svg id="day" class="chart" role="img" aria-label="Average day of a retail book: a bought baseload future, wind and solar PPAs and a candidate product stacked by hour against the load line. Hours where load exceeds contracts are hatched as open."></svg>
 <div class="tip" id="day-tip"></div>
 </div>
 <div class="controls">
-<label for="q"><span><span id="q-label">Evening block, 17:00 to 22:00</span>:</span> <strong><span id="q-out">91 MW</span></strong>
-<input type="range" id="q" min="0" max="160" step="1" value="91"></label>
+<label for="q"><span><span id="q-label">Evening block, 17:00 to 22:00</span>:</span> <strong><span id="q-out">64 MW</span></strong>
+<input type="range" id="q" min="0" max="160" step="1" value="64"></label>
 <div>
 <div class="small mute" id="prod-label">Candidate product</div>
 <div class="seg" role="group" aria-labelledby="prod-label">
-<button type="button" id="prod-0" aria-pressed="true">Evening block</button><button type="button" id="prod-1" aria-pressed="false">Baseload future</button><button type="button" id="prod-2" aria-pressed="false">Open position</button>
+<button type="button" id="prod-0" aria-pressed="true">Evening block</button><button type="button" id="prod-1" aria-pressed="false">Open position</button>
 </div>
 </div>
 <div>
@@ -143,8 +143,8 @@ footer{font-size:14px;color:var(--mute)}
 </div>
 <button type="button" class="plain" id="reset">None</button>
 </div>
-<p class="cap">Illustrative retail book, simulated. Load 2,024 MWh a day; solar PPA 673 MWh a day at 55 €/MWh; wind PPA 545 MWh a day at 70 €/MWh; three candidate products, each priced at its forward plus a premium: an evening block at <span id="pb0">144.2</span> €/MWh (+5), a baseload future at <span id="pb1">96.5</span> €/MWh (+1), and an open-position profile at <span id="pb2">123.7</span> €/MWh (+8) shaped like the hours wind and solar leave open, sized as a share of them. Prices are 2,000 simulated paths of a yearly average day with level, evening and midday risk. Volumes are held fixed here; the real job also simulates volume. Pick a product and a β to jump to the optimizer's choice, or drag the slider.</p>
-<details><summary>Table of the average day</summary><div class="scroll"><table id="day-table"><thead><tr><th>Hour</th><th>Load MW</th><th>Wind MW</th><th>Solar MW</th><th>Candidate MW</th><th>Open MW</th><th>Forward €/MWh</th></tr></thead><tbody></tbody></table></div></details>
+<p class="cap">Illustrative retail book, simulated. Load 2,024 MWh a day. Already bought: a 20 MW baseload future (480 MWh a day) at 92 €/MWh, a solar PPA of 673 MWh a day at 55 €/MWh and a wind PPA of 545 MWh a day at 70 €/MWh. Two candidate products, each priced at its forward plus a premium: an evening block at <span id="pb0">144.2</span> €/MWh (+5), and an open-position profile at <span id="pb1">131.0</span> €/MWh (+8) shaped like the hours the bought contracts leave open, sized as a share of them. Prices are 2,000 simulated paths of a yearly average day with level, evening and midday risk. Volumes are held fixed here; the real job also simulates volume. Pick a product and a β to jump to the optimizer's choice, or drag the slider.</p>
+<details><summary>Table of the average day</summary><div class="scroll"><table id="day-table"><thead><tr><th>Hour</th><th>Load MW</th><th>Baseload MW</th><th>Wind MW</th><th>Solar MW</th><th>Candidate MW</th><th>Open MW</th><th>Forward €/MWh</th></tr></thead><tbody></tbody></table></div></details>
 </div>
 </section>
 
@@ -198,13 +198,13 @@ footer{font-size:14px;color:var(--mute)}
 <div class="nom wide"><p>Nomenclature</p><div class="rows">
 <div><b>\(u\)</b><span>Use: a sales book whose net position the run covers.</span></div>
 <div><b>\(s\)</b><span>Source: a buy PPA, held in its own source book.</span></div>
-<div><b>\(c\)</b><span>Candidate: a product the optimizer may propose buying. It is a shape from any series, a flat baseload such as a future, or the use's own open-position profile.</span></div>
+<div><b>\(c\)</b><span>Candidate: a product the optimizer may propose buying. It is a shape from any series (a flat one for a baseload future) or the use's own open-position profile.</span></div>
 <div><b>\(t,\ m\)</b><span>Delivery slot (15-minute or hourly, from the data) and the month it falls in.</span></div>
 <div><b>\(\omega\)</b><span>Simulated price path, one of \(N\).</span></div>
 <div><b>\(x_{s,u,m}\in[0,1]\)</b><span>Share of source <em>s</em>'s volume in month <em>m</em> given to use <em>u</em>. Decision variable.</span></div>
 <div><b>\(v_{s,t}(\omega)\)</b><span>Energy of source <em>s</em> in slot <em>t</em>, MWh. From the deal's profile, or from its volume model, in which case it varies by path.</span></div>
 <div><b>\(q_{c,u,m}\in[0,\bar q_c]\)</b><span>Size of candidate <em>c</em> bought for use <em>u</em> in month <em>m</em>: MW, or a share of the open position for an open-position profile. Decision variable; \(\bar q_c\) is the user's maximum.</span></div>
-<div><b>\(w_{c,t}\)</b><span>Energy of one unit of candidate <em>c</em> in slot <em>t</em>: one MW of its shape, one flat MW for a baseload, or the use's own open position \(\max(\text{netpos}_{u,t},0)\) for an open-position profile.</span></div>
+<div><b>\(w_{c,t}\)</b><span>Energy of one unit of candidate <em>c</em> in slot <em>t</em>: one MW of its shape, or the use's own open position \(\max(\text{netpos}_{u,t},0)\) for an open-position profile.</span></div>
 <div><b>\(r_{u,t}(\omega)\)</b><span>Spot residual of use <em>u</em>, MWh: bought at spot when positive, sold at spot when negative. It follows from <em>x</em> and <em>q</em>, so it needs no variable of its own.</span></div>
 <div><b>\(\text{netpos}_{u,t}\)</b><span>The use's sells minus the buys already in its book, MWh, so nothing is covered twice.</span></div>
 </div></div>
@@ -263,7 +263,7 @@ footer{font-size:14px;color:var(--mute)}
 </div>
 <div>
 <div class="panel" id="cdf-panel">
-<div class="legend" aria-hidden="true"><span style="color:var(--mute)"><i></i>Without candidate</span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">With <span id="cdf-q">91 MW</span> <span id="cdf-name">evening block</span></span></span><span style="color:var(--acc)"><i></i><span style="color:var(--mute)">Cost at risk 95%</span></span></div>
+<div class="legend" aria-hidden="true"><span style="color:var(--mute)"><i></i>Without candidate</span><span style="color:var(--ink)"><i></i><span style="color:var(--mute)">With <span id="cdf-q">64 MW</span> <span id="cdf-name">evening block</span></span></span><span style="color:var(--acc)"><i></i><span style="color:var(--mute)">Cost at risk 95%</span></span></div>
 <svg id="cdf" class="chart" role="img" aria-label="Cumulative distribution of the book's yearly cost per MWh with and without the candidate. The evening block pulls the 95% cost down towards the expected cost."></svg>
 <div class="tip" id="cdf-tip"></div>
 </div>
@@ -311,9 +311,9 @@ footer{font-size:14px;color:var(--mute)}
 <svg id="curve" class="chart" role="img" aria-label="Expected cost and cost at risk of the example book against the size of the chosen candidate. Expected cost rises slowly; cost at risk falls until the block covers the evening and then rises again."></svg>
 <div class="tip" id="curve-tip"></div>
 </div>
-<p class="cap">Click or drag on the chart to set the size. Expected cost rises with the product's premium; cost at risk falls while the product covers open hours, then rises as the book turns over-hedged. The open-position profile closes almost the whole spread, but its premium applies to every open MWh. The baseload future is cheap but over-hedges midday, so its cost at risk stays higher.</p>
+<p class="cap">Click or drag on the chart to set the size. Expected cost rises with the product's premium; cost at risk falls while the product covers open hours, then rises as the book turns over-hedged. The open-position profile closes almost the whole spread, but its premium applies to every open MWh.</p>
 <h3>What β does</h3>
-<p>β is the price of tail risk. With the evening block, β 0 buys nothing (<span id="pk0">0</span> MW), β 0.03 buys <span id="pk1">55</span> MW and β 1 buys <span id="pk2">91</span> MW, a little more than the evening gap because the block also offsets price-level risk of the open night hours. A toy case shows the same behaviour: a candidate that saves 1 on average but adds 1 on the worst path is bought in full at β 0 and not at all at β 2.</p>
+<p>β is the price of tail risk. With the evening block, β 0 buys nothing (<span id="pk0">0</span> MW), β 0.03 buys <span id="pk1">34</span> MW and β 1 buys <span id="pk2">64</span> MW, a little more than the evening gap because the block also offsets price-level risk of the open night hours. A toy case shows the same behaviour: a candidate that saves 1 on average but adds 1 on the worst path is bought in full at β 0 and not at all at β 2.</p>
 <h3>Size</h3>
 <p>30 sources, 5 books, a five-year window and 1,000 paths give about 9,000 share variables, 5,000 CVaR rows and 9 million non-zeros. If that runs too slowly the job can use fewer paths, for example 500, and reports the effect on the metrics.</p>
 </div>
@@ -535,11 +535,11 @@ const load=[62,58,56,55,56,60,70,82,90,92,93,94,93,92,91,92,96,104,112,114,110,9
 const solar=[0,0,0,0,0,0,3,12,28,45,58,66,68,65,56,42,26,10,2,0,0,0,0,0].map(v=>v*1.4);
 const wind=[26,26,27,27,26,25,23,21,19,18,18,18,18,18,19,20,21,22,24,25,26,26,26,26];
 const fwd=[88,84,82,81,83,90,105,118,105,85,70,62,58,57,62,75,98,128,152,158,140,118,102,92];
-const openPos=load.map((v,h)=>Math.max(0,v-wind[h]-solar[h]));
+const BL=20,KB=92;
+const openPos=load.map((v,h)=>Math.max(0,v-BL-wind[h]-solar[h]));
 const KS=55,KW=70,ALPHA=0.95,N=2000,LAMS=[0,0.03,1];
 const PRODUCTS=[
 {name:'Evening block',short:'Block',label:'Evening block, 17:00 to 22:00',unit:'MW',axis:'block MW',qmax:160,tick:40,premium:5,shape:load.map((_,h)=>h>=17&&h<=21?1:0)},
-{name:'Baseload future',short:'Baseload',label:'Baseload future, all hours',unit:'MW',axis:'baseload MW',qmax:120,tick:30,premium:1,shape:load.map(()=>1)},
 {name:'Open-position profile',short:'Profile',label:'Open-position profile',unit:'%',axis:'% of the open position',qmax:150,tick:50,premium:8,shape:openPos.map(v=>v/100)}];
 for(const P of PRODUCTS){const e=P.shape.reduce((a,b)=>a+b);P.pb=fwd.reduce((a,b,h)=>a+b*P.shape[h],0)/e+P.premium;P.b=new Float64Array(N)}
 const sE=fwd.map((_,h)=>h>=17&&h<=21?0.4:(h>=7&&h<=8?0.12:0.05));
@@ -555,7 +555,7 @@ const z=gauss(),y=gauss(),m=gauss();
 let ca=0;for(const P of PRODUCTS)P.cb=0;
 for(let h=0;h<24;h++){
 const p=fwd[h]*Math.exp(sL*z-sL*sL/2)*Math.exp(sE[h]*y-sE[h]**2/2)*Math.exp(sM[h]*m-sM[h]**2/2);
-ca+=load[h]*p+solar[h]*(KS-p)+wind[h]*(KW-p);
+ca+=load[h]*p+BL*(KB-p)+solar[h]*(KS-p)+wind[h]*(KW-p);
 for(const P of PRODUCTS)P.cb+=P.shape[h]*(P.pb-p);
 }
 a[w]=ca/LOAD;for(const P of PRODUCTS)P.b[w]=P.cb/LOAD;
@@ -572,7 +572,7 @@ P.stats.push({mean,vaR,cvar:vaR+tail/N/(1-ALPHA)});
 }}
 const pick=(P,lam)=>{const st=P.stats;let best=0;for(let q=1;q<=P.qmax;q++){if(st[q].mean+lam*st[q].cvar<st[best].mean+lam*st[best].cvar)best=q}return best};
 for(const P of PRODUCTS)P.picks=LAMS.map(lam=>pick(P,lam));
-const coverage=q=>{let c=0;for(let h=0;h<24;h++)c+=Math.min(load[h],solar[h]+wind[h]+q*cur().shape[h]);return c/LOAD};
+const coverage=q=>{let c=0;for(let h=0;h<24;h++)c+=Math.min(load[h],BL+solar[h]+wind[h]+q*cur().shape[h]);return c/LOAD};
 const f1=v=>v.toFixed(1);
 const state={prod:0,q:PRODUCTS[0].picks[2],lam:2};
 const cur=()=>PRODUCTS[state.prod];
@@ -591,7 +591,7 @@ const svg=$('day');clear(svg);
 const W=svg.clientWidth,H=svg.clientHeight;if(!W)return;
 const ml=40,mr=46,mt=10,mb=26,pw=W-ml-mr,ph=H-mt-mb;
 const q=state.q;
-const w1=wind,s1=wind.map((v,h)=>v+solar[h]),b1=s1.map((v,h)=>v+q*cur().shape[h]);
+const bs=load.map(()=>BL),w1=wind.map(v=>v+BL),s1=w1.map((v,h)=>v+solar[h]),b1=s1.map((v,h)=>v+q*cur().shape[h]);
 const top=Math.max(...load,...b1);const ymax=Math.ceil((top+12)/20)*20;
 const x=h=>ml+h/24*pw,y=v=>mt+(1-v/ymax)*ph;
 const defs=el('defs',{},svg);
@@ -602,21 +602,21 @@ for(let v=0;v<=ymax;v+=step){el('line',{x1:ml,x2:ml+pw,y1:y(v),y2:y(v),stroke:'v
 for(let h=0;h<=24;h+=3)txt(svg,x(h),H-8,String(h).padStart(2,'0')+':00','ax',h===0?'start':(h===24?'end':'middle'));
 const zero=wind.map(()=>0);
 const area=(lo,up,fill)=>{let d='';for(let h=0;h<24;h++)d+=(h?'L':'M')+x(h)+','+y(up[h])+'L'+x(h+1)+','+y(up[h]);for(let h=23;h>=0;h--)d+='L'+x(h+1)+','+y(lo[h])+'L'+x(h)+','+y(lo[h]);el('path',{d:d+'Z',fill,stroke:'var(--panel)','stroke-width':1.5,'stroke-linejoin':'round'},svg)};
-area(zero,w1,'var(--wind)');area(w1,s1,'var(--solar)');if(q>0)area(s1,b1,'var(--blk)');
+area(zero,bs,'var(--base)');area(bs,w1,'var(--wind)');area(w1,s1,'var(--solar)');if(q>0)area(s1,b1,'var(--blk)');
 for(let h=0;h<24;h++){if(load[h]>b1[h]+0.01)el('rect',{x:x(h),y:y(load[h]),width:x(h+1)-x(h),height:y(b1[h])-y(load[h]),fill:'url(#hatch)'},svg)}
 let d='';for(let h=0;h<24;h++)d+=(h?'L':'M')+x(h)+','+y(load[h])+'L'+x(h+1)+','+y(load[h]);
 el('path',{d,fill:'none',stroke:'var(--ink)','stroke-width':2.5,'stroke-linejoin':'round'},svg);
 el('line',{x1:ml,x2:ml+pw,y1:y(0),y2:y(0),stroke:'var(--mute)'},svg);
 txt(svg,ml+pw+5,y(load[23])+4,'Load');
-txt(svg,x(1.5),y(wind[1]/2)+4,'Wind','lab','middle');
-txt(svg,x(12.5),y(wind[12]+solar[12]/2)+4,'Solar','lab','middle');
+txt(svg,x(1.5),y(BL/2)+4,'Baseload','lab','middle');txt(svg,x(1.5),y(BL+wind[1]/2)+4,'Wind','lab','middle');
+txt(svg,x(12.5),y(BL+wind[12]+solar[12]/2)+4,'Solar','lab','middle');
 if(q>0&&y(s1[19])-y(b1[19])>16)txt(svg,x(19.5),y(s1[19]+q/2)+4,cur().short,'lab','middle');
 if(y(b1[2])-y(load[2])>16)txt(svg,x(2.5),y((b1[2]+load[2])/2)+4,'Open','lab','middle');
 if(b1[12]>load[12]+4)txt(svg,x(12.5),y(b1[12])-6,'Surplus at spot','lab','middle');
 const band=el('rect',{x:0,y:mt,width:0,height:ph,fill:'var(--ink)','fill-opacity':0.07,visibility:'hidden'},svg);
 const hit=el('rect',{x:ml,y:mt,width:pw,height:ph,fill:'transparent'},svg);
 const tip=$('day-tip'),panel=$('day-panel');
-const move=e=>{const r=svg.getBoundingClientRect();const px=e.clientX-r.left;let h=Math.floor((px-ml)/pw*24);h=Math.max(0,Math.min(23,h));band.setAttribute('x',x(h));band.setAttribute('width',x(h+1)-x(h));band.setAttribute('visibility','visible');const open=Math.max(0,load[h]-b1[h]);const hh=String(h).padStart(2,'0');tipAt(tip,panel,`${hh}:00 to ${String(h+1).padStart(2,'0')}:00<br>Load ${f1(load[h])} MW<br>Wind ${f1(wind[h])} · Solar ${f1(solar[h])} · ${cur().short} ${f1(q*cur().shape[h])}<br>Open ${f1(open)} MW · forward ${fwd[h]} €/MWh`,px+14,e.clientY-panel.getBoundingClientRect().top)};
+const move=e=>{const r=svg.getBoundingClientRect();const px=e.clientX-r.left;let h=Math.floor((px-ml)/pw*24);h=Math.max(0,Math.min(23,h));band.setAttribute('x',x(h));band.setAttribute('width',x(h+1)-x(h));band.setAttribute('visibility','visible');const open=Math.max(0,load[h]-b1[h]);const hh=String(h).padStart(2,'0');tipAt(tip,panel,`${hh}:00 to ${String(h+1).padStart(2,'0')}:00<br>Load ${f1(load[h])} MW<br>Baseload ${BL} · Wind ${f1(wind[h])} · Solar ${f1(solar[h])} · ${cur().short} ${f1(q*cur().shape[h])}<br>Open ${f1(open)} MW · forward ${fwd[h]} €/MWh`,px+14,e.clientY-panel.getBoundingClientRect().top)};
 hit.addEventListener('pointermove',move);hit.addEventListener('pointerdown',move);
 hit.addEventListener('pointerleave',()=>{band.setAttribute('visibility','hidden');tip.style.opacity=0});
 }
@@ -699,7 +699,7 @@ $('lead-q').textContent=B0.picks[2];$('lead-itp0').textContent=f1(B0.stats[0].va
 B0.picks.forEach((q,i)=>{$('pk'+i).textContent=q});
 PRODUCTS.forEach((P,i)=>{$('pb'+i).textContent=f1(P.pb)});
 const tb=$('day-table').tBodies[0];
-const fillTable=()=>{tb.textContent='';for(let h=0;h<24;h++){const tr=tb.insertRow();const bl=state.q*cur().shape[h];[String(h).padStart(2,'0')+':00',f1(load[h]),f1(wind[h]),f1(solar[h]),f1(bl),f1(Math.max(0,load[h]-wind[h]-solar[h]-bl)),String(fwd[h])].forEach(v=>{tr.insertCell().textContent=v})}};
+const fillTable=()=>{tb.textContent='';for(let h=0;h<24;h++){const tr=tb.insertRow();const bl=state.q*cur().shape[h];[String(h).padStart(2,'0')+':00',f1(load[h]),f1(BL),f1(wind[h]),f1(solar[h]),f1(bl),f1(Math.max(0,load[h]-BL-wind[h]-solar[h]-bl)),String(fwd[h])].forEach(v=>{tr.insertCell().textContent=v})}};
 
 $('q').addEventListener('input',e=>{setQ(+e.target.value);fillTable()});
 LAMS.forEach((_,i)=>$('lam-'+i).addEventListener('click',()=>{state.lam=i;state.q=-1;setQ(cur().picks[i]);fillTable()}));
