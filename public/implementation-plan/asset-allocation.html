@@ -132,7 +132,7 @@ footer{font-size:14px;color:var(--mute)}
 <div>
 <div class="small mute" id="prod-label">Candidate product</div>
 <div class="seg" role="group" aria-labelledby="prod-label">
-<button type="button" id="prod-0" aria-pressed="true">Evening block</button><button type="button" id="prod-1" aria-pressed="false">Open position</button>
+<button type="button" id="prod-0" aria-pressed="true">Evening block</button><button type="button" id="prod-1" aria-pressed="false">Open position</button><button type="button" id="prod-2" aria-pressed="false">Best mix</button>
 </div>
 </div>
 <div>
@@ -143,7 +143,7 @@ footer{font-size:14px;color:var(--mute)}
 </div>
 <button type="button" class="plain" id="reset">None</button>
 </div>
-<p class="cap">Illustrative retail book, simulated. Load 2,024 MWh a day. Already bought: a 20 MW baseload future (480 MWh a day) at 92 €/MWh, a solar PPA of 673 MWh a day at 55 €/MWh and a wind PPA of 545 MWh a day at 70 €/MWh. Two candidate products, each priced at its forward plus a premium: an evening block at <span id="pb0">144.2</span> €/MWh (+5), and an open-position profile at <span id="pb1">131.0</span> €/MWh (+8) shaped like the hours the bought contracts leave open, sized as a share of them. Prices are 2,000 simulated paths of a yearly average day with level, evening and midday risk. Volumes are held fixed here; the real job also simulates volume. Pick a product and a β to jump to the optimizer's choice, or drag the slider.</p>
+<p class="cap">Illustrative retail book, simulated. Load 2,024 MWh a day. Already bought: a 20 MW baseload future (480 MWh a day) at 92 €/MWh, a solar PPA of 673 MWh a day at 55 €/MWh and a wind PPA of 545 MWh a day at 70 €/MWh. Two candidate products, each priced at its forward plus a premium: an evening block at <span id="pb0">144.2</span> €/MWh (+5), and an open-position profile at <span id="pb1">131.0</span> €/MWh (+8) shaped like the hours the bought contracts leave open, sized as a share of them. Best mix combines, in 1 MW lots, a base product at <span id="pb-base">96.5</span> €/MWh (+1), a peak product 08:00 to 20:00 at <span id="pb-peak">95.5</span> €/MWh (+3), an off-peak product for the other hours at <span id="pb-offpeak">99.6</span> €/MWh (+1) and the evening block, and picks the amounts that minimise expected cost plus β times CVaR. Prices are 2,000 simulated paths of a yearly average day with level, evening and midday risk. Volumes are held fixed here; the real job also simulates volume. Pick a product and a β to jump to the optimizer's choice, or drag the slider; for the best mix the slider scales the whole combination.</p>
 <details><summary>Table of the average day</summary><div class="scroll"><table id="day-table"><thead><tr><th>Hour</th><th>Load MW</th><th>Baseload MW</th><th>Wind MW</th><th>Solar MW</th><th>Candidate MW</th><th>Open MW</th><th>Forward €/MWh</th></tr></thead><tbody></tbody></table></div></details>
 </div>
 </section>
@@ -198,12 +198,12 @@ footer{font-size:14px;color:var(--mute)}
 <div class="nom wide"><p>Nomenclature</p><div class="rows">
 <div><b>\(u\)</b><span>Use: a sales book whose net position the run covers.</span></div>
 <div><b>\(s\)</b><span>Source: a buy PPA, held in its own source book.</span></div>
-<div><b>\(c\)</b><span>Candidate: a product the optimizer may propose buying. It is a shape from any series (a flat one for a baseload future) or the use's own open-position profile.</span></div>
+<div><b>\(c\)</b><span>Candidate: a product the optimizer may propose buying. It is a shape from any series (a flat one for a baseload future) or the use's own open-position profile, with a tenor and an optional lot size, for example a peak future for Q1 2027 in 1 MW lots.</span></div>
 <div><b>\(t,\ m\)</b><span>Delivery slot (15-minute or hourly, from the data) and the month it falls in.</span></div>
 <div><b>\(\omega\)</b><span>Simulated price path, one of \(N\).</span></div>
 <div><b>\(x_{s,u,m}\in[0,1]\)</b><span>Share of source <em>s</em>'s volume in month <em>m</em> given to use <em>u</em>. Decision variable.</span></div>
 <div><b>\(v_{s,t}(\omega)\)</b><span>Energy of source <em>s</em> in slot <em>t</em>, MWh. From the deal's profile, or from its volume model, in which case it varies by path.</span></div>
-<div><b>\(q_{c,u,m}\in[0,\bar q_c]\)</b><span>Size of candidate <em>c</em> bought for use <em>u</em> in month <em>m</em>: MW, or a share of the open position for an open-position profile. Decision variable; \(\bar q_c\) is the user's maximum.</span></div>
+<div><b>\(q_{c,u,m}\in[0,\bar q_c]\)</b><span>Size of candidate <em>c</em> bought for use <em>u</em> in month <em>m</em>: MW, or a share of the open position for an open-position profile. It is one decision per product for its whole tenor, the same in every month it delivers and zero outside, in whole lots when the product has a lot size. Decision variable; \(\bar q_c\) is the user's maximum.</span></div>
 <div><b>\(w_{c,t}\)</b><span>Energy of one unit of candidate <em>c</em> in slot <em>t</em>: one MW of its shape, or the use's own open position \(\max(\text{netpos}_{u,t},0)\) for an open-position profile.</span></div>
 <div><b>\(r_{u,t}(\omega)\)</b><span>Spot residual of use <em>u</em>, MWh: bought at spot when positive, sold at spot when negative. It follows from <em>x</em> and <em>q</em>, so it needs no variable of its own.</span></div>
 <div><b>\(\text{netpos}_{u,t}\)</b><span>The use's sells minus the buys already in its book, MWh, so nothing is covered twice.</span></div>
@@ -216,7 +216,7 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(K_s\)</b><span>Strike of source <em>s</em>, €/MWh.</span></div>
 <div><b>\(V_{s,m}(\omega)\)</b><span>Energy of source <em>s</em> in month <em>m</em>, \(\sum_{t\in m} v_{s,t}(\omega)\), MWh.</span></div>
 <div><b>\(A_{s,m}(\omega)\)</b><span>Spot value of that energy on the source's own price curve, \(\sum_{t\in m} v_{s,t}(\omega)\,p^{s}_t(\omega)\), €.</span></div>
-<div><b>\(P_c\)</b><span>Price of candidate <em>c</em>, €/MWh.</span></div>
+<div><b>\(P_c\)</b><span>Price of candidate <em>c</em>, €/MWh: fixed, or its shape-weighted forward over its delivery period plus a premium.</span></div>
 <div><b>\(W_{c,m}\)</b><span>Energy of one unit of the candidate in month <em>m</em>, \(\sum_{t\in m} w_{c,t}\), MWh per unit.</span></div>
 <div><b>\(B_{c,m}(\omega)\)</b><span>Spot value of that energy on the candidate's curve, \(\sum_{t\in m} w_{c,t}\,p^{c}_t(\omega)\), € per unit.</span></div>
 <div><b>\(L_{u}(\omega)\)</b><span>Net position of the window bought at spot on the book's curve, \(\sum_{t\in H}\text{netpos}_{u,t}\,p^{u}_t(\omega)\), €.</span></div>
@@ -279,12 +279,13 @@ footer{font-size:14px;color:var(--mute)}
 <div class="cols">
 <div>
 <p>The optimizer chooses every slice and candidate buy at once, for all books over the window, to minimise expected cost plus β times CVaR:</p>
-<div class="math">\[ \min_{x,\,q,\,o,\,\zeta,\,z}\ \sum_{u}\Big(\overline{C}_{u}+\beta\big(\zeta_{u}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,\omega}\big)\Big) \]
+<div class="math">\[ \min_{x,\,q,\,n,\,o,\,\zeta,\,z}\ \sum_{u}\Big(\overline{C}_{u}+\beta\big(\zeta_{u}+\tfrac{1}{(1-\alpha)N}\textstyle\sum_\omega z_{u,\omega}\big)\Big) \]
 \[ +\ \textstyle\sum_{s,m} o_{s,m}\,\overline{c}_{s,m}\quad\text{left on spot} \]
 \[ \text{s.t.}\quad z_{u,\omega}\ge C_{u}(\omega)-\zeta_{u},\qquad z_{u,\omega}\ge 0 \]
 \[ \textstyle\sum_u x_{s,u,m}+o_{s,m}=1-\ell_{s,m}\quad\text{source balance} \]
 \[ \textstyle\sum_s x_{s,u,m}v_{s,t}(\omega)+\sum_c q_{c,u,m}w_{c,t}+r_{u,t}(\omega)=\text{netpos}_{u,t} \]
-\[ \text{book balance},\qquad o_{s,m}\ge 0,\qquad r_{u,t}(\omega)\ \text{free} \]</div>
+\[ \text{book balance},\qquad o_{s,m}\ge 0,\qquad r_{u,t}(\omega)\ \text{free} \]
+\[ q_{c,u,m}=q_{c,u}\ (m\in\mathcal{D}_c),\quad 0\ \text{otherwise},\qquad q_{c,u}=\delta_c\,n_{c,u},\ \ n_{c,u}\in\mathbb{Z}_{\ge 0} \]</div>
 <div class="nom"><p>Nomenclature</p><div class="rows">
 <div><b>\(\overline{C}_{u}\)</b><span>Expected cost of use <em>u</em> over the window, \(\tfrac1N\sum_\omega C_{u}(\omega)\), €.</span></div>
 <div><b>\(\beta\ge 0\)</b><span>Risk aversion factor: euros of objective per euro of CVaR. 1 by default; 0 minimises expected cost only.</span></div>
@@ -294,9 +295,10 @@ footer{font-size:14px;color:var(--mute)}
 <div><b>\(\overline{c}_{s,m}\)</b><span>Expected cost of all of source <em>s</em>'s volume in month <em>m</em>, \(\tfrac1N\sum_\omega\big(K_sV_{s,m}(\omega)-A_{s,m}(\omega)\big)\), €.</span></div>
 <div><b>\(\ell_{s,m}\)</b><span>Share already locked by transfers that stay: delivered months, and books outside this run.</span></div>
 <div><b>\(\mathbb{E}[\cdot],\ (\cdot)^+\)</b><span>Average over the paths, and \(\max(\cdot,0)\).</span></div>
+<div><b>\(\mathcal{D}_c,\ \delta_c,\ n_{c,u}\)</b><span>Delivery period (tenor) of product <em>c</em>, its lot size, and the whole number of lots bought for use <em>u</em>. Products without a lot size skip the last condition.</span></div>
 <div><b>\(x,\ q,\ r,\ v,\ w\)</b><span>As in the book balance above.</span></div>
 </div></div>
-<p>The auxiliary ζ and <em>z</em> come from Rockafellar and Uryasev (2000): CVaR equals \(\min_\zeta \zeta+\mathbb{E}[(C-\zeta)^+]/(1-\alpha)\), so the tail average becomes linear constraints and the whole problem is a linear program. The open-source HiGHS solver solves it.</p>
+<p>The auxiliary ζ and <em>z</em> come from Rockafellar and Uryasev (2000): CVaR equals \(\min_\zeta \zeta+\mathbb{E}[(C-\zeta)^+]/(1-\alpha)\), so the tail average becomes linear constraints and the whole problem is a linear program. With lot sizes it becomes a mixed-integer linear program, and the answer is the best combination of products in whole lots. The open-source HiGHS solver solves both.</p>
 <h3>Rules the constraints carry</h3>
 <ul>
 <li>Any source can cover any book. When their price curves differ the slice is a proxy, and its basis stays in the book's cost.</li>
@@ -541,7 +543,9 @@ const KS=55,KW=70,ALPHA=0.95,N=2000,LAMS=[0,0.03,1];
 const PRODUCTS=[
 {name:'Evening block',short:'Block',label:'Evening block, 17:00 to 22:00',unit:'MW',axis:'block MW',qmax:160,tick:40,premium:5,shape:load.map((_,h)=>h>=17&&h<=21?1:0)},
 {name:'Open-position profile',short:'Profile',label:'Open-position profile',unit:'%',axis:'% of the open position',qmax:150,tick:50,premium:8,shape:openPos.map(v=>v/100)}];
-for(const P of PRODUCTS){const e=P.shape.reduce((a,b)=>a+b);P.pb=fwd.reduce((a,b,h)=>a+b*P.shape[h],0)/e+P.premium;P.b=new Float64Array(N)}
+const STD=[{shape:load.map(()=>1),premium:1},{shape:load.map((_,h)=>h>=8&&h<=19?1:0),premium:3},{shape:load.map((_,h)=>h>=8&&h<=19?0:1),premium:1}];
+const PRICED=[...PRODUCTS,...STD];
+for(const P of PRICED){const e=P.shape.reduce((a,b)=>a+b);P.pb=fwd.reduce((a,b,h)=>a+b*P.shape[h],0)/e+P.premium;P.b=new Float64Array(N)}
 const sE=fwd.map((_,h)=>h>=17&&h<=21?0.4:(h>=7&&h<=8?0.12:0.05));
 const sM=fwd.map((_,h)=>h>=10&&h<=15?0.25:0);
 const sL=0.08;
@@ -552,30 +556,39 @@ const gauss=()=>Math.sqrt(-2*Math.log(rnd()||1e-12))*Math.cos(2*Math.PI*rnd());
 const a=new Float64Array(N);
 for(let w=0;w<N;w++){
 const z=gauss(),y=gauss(),m=gauss();
-let ca=0;for(const P of PRODUCTS)P.cb=0;
+let ca=0;for(const P of PRICED)P.cb=0;
 for(let h=0;h<24;h++){
 const p=fwd[h]*Math.exp(sL*z-sL*sL/2)*Math.exp(sE[h]*y-sE[h]**2/2)*Math.exp(sM[h]*m-sM[h]**2/2);
 ca+=load[h]*p+BL*(KB-p)+solar[h]*(KS-p)+wind[h]*(KW-p);
-for(const P of PRODUCTS)P.cb+=P.shape[h]*(P.pb-p);
+for(const P of PRICED)P.cb+=P.shape[h]*(P.pb-p);
 }
-a[w]=ca/LOAD;for(const P of PRODUCTS)P.b[w]=P.cb/LOAD;
+a[w]=ca/LOAD;for(const P of PRICED)P.b[w]=P.cb/LOAD;
 }
 const costs=(q,P=cur())=>{const c=new Float64Array(N);for(let w=0;w<N;w++)c[w]=a[w]+q*P.b[w];return c.sort()};
 const varIdx=Math.ceil(ALPHA*N)-1;
-for(const P of PRODUCTS){P.stats=[];
+const fillStats=P=>{P.stats=[];
 for(let q=0;q<=P.qmax;q++){
 const c=costs(q,P);
 let mean=0;for(const v of c)mean+=v;mean/=N;
 const vaR=c[varIdx];
 let tail=0;for(const v of c)tail+=Math.max(v-vaR,0);
 P.stats.push({mean,vaR,cvar:vaR+tail/N/(1-ALPHA)});
-}}
+}};
+PRODUCTS.forEach(fillStats);
 const pick=(P,lam)=>{const st=P.stats;let best=0;for(let q=1;q<=P.qmax;q++){if(st[q].mean+lam*st[q].cvar<st[best].mean+lam*st[best].cvar)best=q}return best};
 for(const P of PRODUCTS)P.picks=LAMS.map(lam=>pick(P,lam));
+/* best mix: whole-MW lots of base, peak, off-peak and evening block, chosen together */
+const MIX=[STD[0],STD[1],STD[2],PRODUCTS[0]],MIXNAMES=['base','peak','off-peak','evening block'];
+const mixScore=(qs,lam)=>{const c=new Float64Array(N);for(let w=0;w<N;w++){let v=a[w];for(let i=0;i<MIX.length;i++)v+=qs[i]*MIX[i].b[w];c[w]=v}c.sort();let mean=0;for(const v of c)mean+=v;mean/=N;const vaR=c[varIdx];let tail=0;for(const v of c)tail+=Math.max(v-vaR,0);return mean+lam*(vaR+tail/N/(1-ALPHA))};
+const bestMix=lam=>{let qs=MIX.map(()=>0),best=mixScore(qs,lam);const moves=[];for(let i=0;i<MIX.length;i++){const d=MIX.map(()=>0);d[i]=1;moves.push(d,d.map(v=>-v));for(let j=0;j<MIX.length;j++)if(j!==i){const e=d.slice();e[j]=-1;moves.push(e)}}
+for(const step of [16,8,4,2,1]){let moved=true;while(moved){moved=false;for(const d of moves){const t=qs.map((q,i)=>q+step*d[i]);if(t.some(q=>q<0||q>200))continue;const v=mixScore(t,lam);if(v<best-1e-9){best=v;qs=t;moved=true}}}}return qs};
+const MIXV=LAMS.map(lam=>{const qs=bestMix(lam),tot=qs.reduce((x,y)=>x+y,0);const parts=qs.map((q,i)=>q?q+' MW '+MIXNAMES[i]:'').filter(Boolean);
+const P={name:'Best mix',short:'Mix',unit:'%',axis:'% of the best mix',qmax:150,tick:50,label:'Best mix at β '+lam+': '+(tot?parts.join(', '):'buy nothing'),shape:load.map((_,h)=>MIX.reduce((x,M,i)=>x+qs[i]*M.shape[h],0)/100),b:new Float64Array(N)};
+for(let w=0;w<N;w++){let v=0;for(let i=0;i<MIX.length;i++)v+=qs[i]*MIX[i].b[w];P.b[w]=v/100}fillStats(P);P.picks=LAMS.map(()=>tot?100:0);return P});
 const coverage=q=>{let c=0;for(let h=0;h<24;h++)c+=Math.min(load[h],BL+solar[h]+wind[h]+q*cur().shape[h]);return c/LOAD};
 const f1=v=>v.toFixed(1);
 const state={prod:0,q:PRODUCTS[0].picks[2],lam:2};
-const cur=()=>PRODUCTS[state.prod];
+const cur=()=>state.prod===2?MIXV[state.lam]:PRODUCTS[state.prod];
 const fmtQ=q=>cur().unit==='%'?q+'%':q+' MW';
 let curveDrag=false;
 window.addEventListener('pointerup',()=>{curveDrag=false});
@@ -610,7 +623,7 @@ el('line',{x1:ml,x2:ml+pw,y1:y(0),y2:y(0),stroke:'var(--mute)'},svg);
 txt(svg,ml+pw+5,y(load[23])+4,'Load');
 txt(svg,x(1.5),y(BL/2)+4,'Baseload','lab','middle');txt(svg,x(1.5),y(BL+wind[1]/2)+4,'Wind','lab','middle');
 txt(svg,x(12.5),y(BL+wind[12]+solar[12]/2)+4,'Solar','lab','middle');
-if(q>0&&y(s1[19])-y(b1[19])>16)txt(svg,x(19.5),y(s1[19]+q/2)+4,cur().short,'lab','middle');
+if(q>0&&y(s1[19])-y(b1[19])>16)txt(svg,x(19.5),y((s1[19]+b1[19])/2)+4,cur().short,'lab','middle');
 if(y(b1[2])-y(load[2])>16)txt(svg,x(2.5),y((b1[2]+load[2])/2)+4,'Open','lab','middle');
 if(b1[12]>load[12]+4)txt(svg,x(12.5),y(b1[12])-6,'Surplus at spot','lab','middle');
 const band=el('rect',{x:0,y:mt,width:0,height:ph,fill:'var(--ink)','fill-opacity':0.07,visibility:'hidden'},svg);
@@ -686,7 +699,7 @@ hit.addEventListener('pointerleave',()=>{tip.style.opacity=0});
 function renderText(){
 const s=cur().stats[state.q],s0=cur().stats[0];
 $('q').max=cur().qmax;$('q').value=state.q;$('q-out').textContent=fmtQ(state.q);$('cdf-q').textContent=fmtQ(state.q);$('q-label').textContent=cur().label;$('legend-cand').textContent=cur().name;$('cdf-name').textContent=cur().name.toLowerCase();
-PRODUCTS.forEach((_,i)=>$('prod-'+i).setAttribute('aria-pressed',String(i===state.prod)));
+[0,1,2].forEach(i=>$('prod-'+i).setAttribute('aria-pressed',String(i===state.prod)));
 $('r-itp').textContent=f1(s.vaR);$('r-exp').textContent=f1(s.mean);$('r-cvar').textContent=f1(s.cvar);$('r-cov').textContent=Math.round(coverage(state.q)*100);
 $('r-itp0').textContent=f1(s0.vaR);$('r-exp0').textContent=f1(s0.mean);$('r-cvar0').textContent=f1(s0.cvar);$('r-cov0').textContent=Math.round(coverage(0)*100);
 LAMS.forEach((_,i)=>$('lam-'+i).setAttribute('aria-pressed',String(i===state.lam&&state.q===cur().picks[i])));
@@ -697,14 +710,14 @@ function setQ(q){if(q===state.q)return;state.q=q;render()}
 const B0=PRODUCTS[0],p1=B0.stats[B0.picks[2]];
 $('lead-q').textContent=B0.picks[2];$('lead-itp0').textContent=f1(B0.stats[0].vaR);$('lead-itp1').textContent=f1(p1.vaR);$('lead-dexp').textContent=f1(p1.mean-B0.stats[0].mean);
 B0.picks.forEach((q,i)=>{$('pk'+i).textContent=q});
-PRODUCTS.forEach((P,i)=>{$('pb'+i).textContent=f1(P.pb)});
+PRODUCTS.forEach((P,i)=>{$('pb'+i).textContent=f1(P.pb)});$('pb-base').textContent=f1(STD[0].pb);$('pb-peak').textContent=f1(STD[1].pb);$('pb-offpeak').textContent=f1(STD[2].pb);
 const tb=$('day-table').tBodies[0];
 const fillTable=()=>{tb.textContent='';for(let h=0;h<24;h++){const tr=tb.insertRow();const bl=state.q*cur().shape[h];[String(h).padStart(2,'0')+':00',f1(load[h]),f1(BL),f1(wind[h]),f1(solar[h]),f1(bl),f1(Math.max(0,load[h]-BL-wind[h]-solar[h]-bl)),String(fwd[h])].forEach(v=>{tr.insertCell().textContent=v})}};
 
 $('q').addEventListener('input',e=>{setQ(+e.target.value);fillTable()});
 LAMS.forEach((_,i)=>$('lam-'+i).addEventListener('click',()=>{state.lam=i;state.q=-1;setQ(cur().picks[i]);fillTable()}));
 $('reset').addEventListener('click',()=>{setQ(0);fillTable()});
-PRODUCTS.forEach((P,i)=>$('prod-'+i).addEventListener('click',()=>{state.prod=i;state.q=-1;setQ(P.picks[state.lam]);fillTable()}));
+[0,1,2].forEach(i=>$('prod-'+i).addEventListener('click',()=>{state.prod=i;state.q=-1;setQ(cur().picks[state.lam]);fillTable()}));
 fillTable();
 render();
 let raf=0;const ro=new ResizeObserver(()=>{cancelAnimationFrame(raf);raf=requestAnimationFrame(()=>{drawDay();drawCdf();drawCurve()})});
